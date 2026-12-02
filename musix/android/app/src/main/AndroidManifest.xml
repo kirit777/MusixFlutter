@@ -64,6 +64,22 @@
             </intent-filter>
         </receiver>
 
+        <!-- Neon Purple Home Screen App Widget -->
+        <receiver
+            android:name="com.kirit.musix.MusixWidgetProvider"
+            android:exported="true"
+            android:label="Musix Player">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.kirit.musix.WIDGET_TOGGLE" />
+                <action android:name="com.kirit.musix.WIDGET_NEXT" />
+                <action android:name="com.kirit.musix.WIDGET_PREV" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/musix_widget_info" />
+        </receiver>
+
         <meta-data
             android:name="flutterEmbedding"
             android:value="2" />

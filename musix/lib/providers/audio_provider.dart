@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:on_audio_query/on_audio_query.dart';
@@ -20,6 +21,9 @@ import '../services/lyrics_service.dart';
 enum SortOption { title, recent, duration, artist }
 
 class AudioProvider extends ChangeNotifier {
+  static const MethodChannel _homeWidgetChannel =
+      MethodChannel('com.kirit.musix/widget');
+
   final AndroidEqualizer _equalizer = AndroidEqualizer();
   final AndroidLoudnessEnhancer _loudnessEnhancer = AndroidLoudnessEnhancer();
   final LyricsService _lyricsService = LyricsService();
@@ -86,11 +90,14 @@ class AudioProvider extends ChangeNotifier {
   // Dynamic Album Color Glow State
   AlbumGlowColors _glowColors = AlbumGlowColors.defaultPurple;
   int? _glowSongId;
+  int? _lastWidgetSongId;
+  bool? _lastWidgetPlaying;
+  Uint8List? _lastWidgetArtwork;
 
   // Gapless DJ / Party Mashup Mode State
   bool _isDjMode = false;
   bool _isAppendingDj = false;
-  int _djSnippetSeconds = 10;
+  int _djSnippetSeconds = 0; // 0 = Random Time (5..40s), -1 = Famous
   String _djActiveSourceLabel = 'Local Songs';
   ConcatenatingAudioSource? _djPlaylist;
   List<int> _djClipDurations = [];
@@ -317,7 +324,26 @@ class AudioProvider extends ChangeNotifier {
 
     _beatDetector.bindToPlayer(_player);
 
+    // Handle Home Screen Widget button commands (Prev / Play-Pause / Next)
     if (Platform.isAndroid) {
+      _homeWidgetChannel.setMethodCallHandler((call) async {
+        switch (call.method) {
+          case 'widgetToggle':
+            if (_queue.isEmpty && _allSongs.isNotEmpty) {
+              await playSongs(filteredSongs, initialIndex: 0, shuffle: true);
+            } else {
+              await togglePlayPause();
+            }
+            break;
+          case 'widgetNext':
+            await seekToNext();
+            break;
+          case 'widgetPrev':
+            await seekToPrevious();
+            break;
+        }
+      });
+
       _player.androidAudioSessionIdStream.listen((sessionId) async {
         if (sessionId != null) {
           await _syncHardwareEqualizer();
@@ -355,7 +381,7 @@ class AudioProvider extends ChangeNotifier {
         final idx = _player.currentIndex ?? _activeQueueIndex;
         final targetSec = (idx >= 0 && idx < _djClipDurations.length)
             ? _djClipDurations[idx]
-            : (_djSnippetSeconds > 0 ? _djSnippetSeconds : 12);
+            : 15;
         final totalMs = _player.duration?.inMilliseconds ?? (targetSec * 1000);
         final remSec = ((totalMs - posMs) / 1000).ceil().clamp(0, targetSec);
         if (djCountdownNotifier.value != remSec) {
@@ -373,10 +399,41 @@ class AudioProvider extends ChangeNotifier {
           _player.pause();
         }
       }
+      _syncHomeScreenWidget();
       notifyListeners();
     });
 
     await checkAndRequestPermissions();
+  }
+
+  Future<void> _syncHomeScreenWidget({Uint8List? newArtwork}) async {
+    if (!Platform.isAndroid) return;
+    final song = currentSong;
+    final playing = _player.playing;
+
+    if (newArtwork != null) {
+      _lastWidgetArtwork = newArtwork;
+    } else if (song?.id != _lastWidgetSongId) {
+      _lastWidgetArtwork = null;
+    }
+
+    if (song?.id == _lastWidgetSongId &&
+        playing == _lastWidgetPlaying &&
+        newArtwork == null) {
+      return;
+    }
+
+    _lastWidgetSongId = song?.id;
+    _lastWidgetPlaying = playing;
+
+    try {
+      await _homeWidgetChannel.invokeMethod('updateWidget', {
+        'title': song?.title ?? 'Musix',
+        'artist': song?.artist ?? 'Tap to play your music',
+        'isPlaying': playing,
+        'artwork': _lastWidgetArtwork,
+      });
+    } catch (_) {}
   }
 
   // --- ONLINE STREAMING METHODS ---
@@ -489,6 +546,7 @@ class AudioProvider extends ChangeNotifier {
         _incrementPlayCount(song.id);
       }
       _updateDynamicGlow(song);
+      _syncHomeScreenWidget();
     }
     _loadLyricsForCurrentSong();
   }
@@ -506,6 +564,7 @@ class AudioProvider extends ChangeNotifier {
           final extracted = await ColorExtractor.extractFromBytes(resp.bodyBytes);
           if (currentSong?.id == song.id) {
             _glowColors = extracted;
+            _syncHomeScreenWidget(newArtwork: resp.bodyBytes);
             notifyListeners();
           }
           return;
@@ -515,11 +574,14 @@ class AudioProvider extends ChangeNotifier {
       final bytes = await _audioQuery.queryArtwork(
         song.id,
         ArtworkType.AUDIO,
-        size: 120,
+        size: 160,
       );
       final extracted = await ColorExtractor.extractFromBytes(bytes);
       if (currentSong?.id == song.id) {
         _glowColors = extracted;
+        if (bytes != null && bytes.isNotEmpty) {
+          _syncHomeScreenWidget(newArtwork: bytes);
+        }
         notifyListeners();
       }
     } catch (_) {
@@ -635,42 +697,44 @@ class AudioProvider extends ChangeNotifier {
         .toList();
   }
 
-  // --- GAPLESS TAB-AWARE DJ / PARTY MASHUP MODE ---
-  Future<void> setDjSnippetSeconds(int seconds) async {
-    _djSnippetSeconds = seconds;
+  // --- GAPLESS TAB-AWARE DJ / PARTY MASHUP MODE (RANDOM TIME 5..40s & FAMOUS) ---
+  Future<void> setDjSnippetSeconds(int modeValue) async {
+    _djSnippetSeconds = modeValue;
     notifyListeners();
     if (_isDjMode) {
-      await startDjMode(snippetSeconds: seconds);
+      await startDjMode(snippetSeconds: modeValue);
     }
   }
 
   int _resolveSnippetDuration() {
-    if (_djSnippetSeconds > 0) return _djSnippetSeconds;
-    if (_djSnippetSeconds == -1) return 15;
-    const choices = [5, 10, 15, 20];
-    return choices[_random.nextInt(choices.length)];
+    if (_djSnippetSeconds == -1) {
+      return 16;
+    }
+    return 5 + _random.nextInt(36);
   }
 
   ClippingAudioSource _buildDjClip(SongItem song, int snippetSec) {
-    final clipMs = snippetSec * 1000;
+    final maxAllowedMs = (song.durationMs - 1500).clamp(3000, song.durationMs);
+    final effectiveClipMs = (snippetSec * 1000).clamp(3000, maxAllowedMs);
     int startMs = 0;
-    int endMs = song.durationMs;
+    int endMs = effectiveClipMs;
 
-    if (song.durationMs > clipMs + 3000) {
+    if (song.durationMs > effectiveClipMs + 2500) {
       if (_djSnippetSeconds == -1) {
         const hookAnchors = [0.28, 0.54, 0.74];
         final chosenAnchor = hookAnchors[_random.nextInt(hookAnchors.length)];
-        final maxStart = (song.durationMs - clipMs - 1000).clamp(0, song.durationMs);
+        final maxStart = (song.durationMs - effectiveClipMs - 1000)
+            .clamp(0, song.durationMs);
         startMs = (song.durationMs * chosenAnchor).round().clamp(0, maxStart);
-        endMs = startMs + clipMs;
+        endMs = startMs + effectiveClipMs;
       } else {
-        final minStart = (song.durationMs * 0.10).round();
-        final maxStart = (song.durationMs - clipMs - 1500)
-            .clamp(minStart, (song.durationMs * 0.78).round());
+        final minStart = (song.durationMs * 0.08).round();
+        final maxStart = (song.durationMs - effectiveClipMs - 1000)
+            .clamp(minStart, (song.durationMs * 0.80).round());
         startMs = maxStart > minStart
             ? minStart + _random.nextInt(maxStart - minStart + 1)
             : minStart;
-        endMs = startMs + clipMs;
+        endMs = startMs + effectiveClipMs;
       }
     } else if (song.durationMs > 3000) {
       startMs = 0;
@@ -1121,6 +1185,7 @@ class AudioProvider extends ChangeNotifier {
     } else {
       await _player.play();
     }
+    _syncHomeScreenWidget();
     notifyListeners();
   }
 

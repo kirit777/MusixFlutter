@@ -31,6 +31,7 @@ class MainActivity : AudioServiceActivity() {
     private val ringtoneChannel = "com.kirit.musix/ringtone"
     private val visualizerMethodChannel = "com.kirit.musix/visualizer"
     private val beatEventChannel = "com.kirit.musix/beat_stream"
+    private val widgetChannelName = "com.kirit.musix/widget"
 
     private var visualizer: Visualizer? = null
     private var beatEventSink: EventChannel.EventSink? = null
@@ -40,6 +41,31 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+
+        // 0. Home Screen Widget MethodChannel
+        val widgetChannel = MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            widgetChannelName
+        )
+        MusixWidgetProvider.activeChannel = widgetChannel
+        widgetChannel.setMethodCallHandler { call, result ->
+            if (call.method == "updateWidget") {
+                val title = call.argument<String>("title") ?: "Musix"
+                val artist = call.argument<String>("artist") ?: "Tap to play your music"
+                val isPlaying = call.argument<Boolean>("isPlaying") ?: false
+                val artwork = call.argument<ByteArray>("artwork")
+                MusixWidgetProvider.updateWidgetState(
+                    this,
+                    title,
+                    artist,
+                    isPlaying,
+                    artwork
+                )
+                result.success(true)
+            } else {
+                result.notImplemented()
+            }
+        }
 
         // 1. Real-time FFT Beat Stream EventChannel
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, beatEventChannel)
@@ -169,7 +195,6 @@ class MainActivity : AudioServiceActivity() {
                     ) {
                         if (fft == null || fft.size < 32) return
 
-                        // Bins 1..3 (~80Hz - 450Hz) capture kick drum & sub-bass energy
                         var bassSum = 0f
                         for (k in 1..3) {
                             val idx = k * 2
@@ -179,7 +204,6 @@ class MainActivity : AudioServiceActivity() {
                         }
                         val bassAvg = bassSum / 3f
 
-                        // Bins 4..14 (~500Hz - 2.4kHz) capture vocals, snare & synth energy
                         var midSum = 0f
                         for (k in 4..14) {
                             val idx = k * 2
@@ -230,6 +254,7 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
+        MusixWidgetProvider.activeChannel = null
         releaseVisualizer()
         super.onDestroy()
     }
