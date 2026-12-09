@@ -5,26 +5,144 @@ import '../screens/now_playing_screen.dart';
 import '../theme/app_theme.dart';
 import 'song_artwork.dart';
 
-class MiniPlayer extends StatelessWidget {
+class MiniPlayer extends StatefulWidget {
   const MiniPlayer({super.key});
 
-  String _formatDuration(Duration d) {
-    final minutes = d.inMinutes.remainder(60).toString();
-    final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return '$minutes:$seconds';
+  @override
+  State<MiniPlayer> createState() => _MiniPlayerState();
+}
+
+class _MiniPlayerState extends State<MiniPlayer>
+    with SingleTickerProviderStateMixin {
+  OverlayEntry? _dragOverlay;
+  late final AnimationController _snapController;
+  final ValueNotifier<double> _dragOffsetNotifier = ValueNotifier<double>(0.0);
+
+  double _screenHeight = 800.0;
+  double _snapStart = 0.0;
+  double _snapEnd = 0.0;
+  bool _isDragging = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _snapController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+    )..addListener(() {
+        _dragOffsetNotifier.value = _snapStart +
+            (_snapEnd - _snapStart) *
+                Curves.easeOutCubic.transform(_snapController.value);
+      });
   }
 
   @override
-  Widget build(BuildContext context) {
-    final provider = context.watch<AudioProvider>();
-    final song = provider.currentSong;
+  void dispose() {
+    _removeOverlay();
+    _snapController.dispose();
+    _dragOffsetNotifier.dispose();
+    super.dispose();
+  }
 
-    if (song == null) return const SizedBox.shrink();
+  void _removeOverlay() {
+    _dragOverlay?.remove();
+    _dragOverlay = null;
+  }
 
-    return GestureDetector(
-      onTap: () {
+  void _openNowPlayingNormal() {
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        pageBuilder: (_, __, ___) => const NowPlayingScreen(),
+        transitionsBuilder: (_, animation, __, child) {
+          return SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 1),
+              end: Offset.zero,
+            ).animate(CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutCubic,
+            )),
+            child: child,
+          );
+        },
+      ),
+    );
+  }
+
+  void _onVerticalDragStart(DragStartDetails details) {
+    if (_snapController.isAnimating) return;
+    _screenHeight = MediaQuery.of(context).size.height;
+    _isDragging = true;
+    _dragOffsetNotifier.value = _screenHeight;
+
+    _removeOverlay();
+    _dragOverlay = OverlayEntry(
+      builder: (_) {
+        return ValueListenableBuilder<double>(
+          valueListenable: _dragOffsetNotifier,
+          builder: (_, offsetY, child) {
+            final progress =
+                (1.0 - (offsetY / _screenHeight)).clamp(0.0, 1.0);
+            return Stack(
+              children: [
+                // Subtle dimming scrim behind the rising Now Playing screen
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: Container(
+                      color: Colors.black.withOpacity(0.55 * progress),
+                    ),
+                  ),
+                ),
+                Transform.translate(
+                  offset: Offset(0, offsetY),
+                  child: child,
+                ),
+              ],
+            );
+          },
+          child: const Material(
+            color: Colors.transparent,
+            child: NowPlayingScreen(),
+          ),
+        );
+      },
+    );
+
+    Overlay.of(context).insert(_dragOverlay!);
+  }
+
+  void _onVerticalDragUpdate(DragUpdateDetails details) {
+    if (!_isDragging || _dragOverlay == null) return;
+    final nextOffset =
+        (_dragOffsetNotifier.value + details.delta.dy).clamp(0.0, _screenHeight);
+    _dragOffsetNotifier.value = nextOffset;
+  }
+
+  void _onVerticalDragEnd(DragEndDetails details) {
+    if (!_isDragging || _dragOverlay == null) return;
+    _isDragging = false;
+
+    final velocityY = details.primaryVelocity ?? 0.0;
+    final draggedFraction =
+        1.0 - (_dragOffsetNotifier.value / _screenHeight);
+
+    final shouldOpen = velocityY < -350 || draggedFraction > 0.22;
+
+    _snapStart = _dragOffsetNotifier.value;
+    _snapEnd = shouldOpen ? 0.0 : _screenHeight;
+
+    _snapController.forward(from: 0.0).whenComplete(() {
+      if (!mounted) {
+        _removeOverlay();
+        return;
+      }
+
+      if (shouldOpen) {
+        // Push NowPlayingScreen with zero-ms transition and drop overlay on next frame
         Navigator.of(context).push(
           PageRouteBuilder(
+            transitionDuration: Duration.zero,
+            reverseTransitionDuration: const Duration(milliseconds: 280),
             pageBuilder: (_, __, ___) => const NowPlayingScreen(),
             transitionsBuilder: (_, animation, __, child) {
               return SlideTransition(
@@ -40,10 +158,36 @@ class MiniPlayer extends StatelessWidget {
             },
           ),
         );
-      },
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _removeOverlay();
+        });
+      } else {
+        _removeOverlay();
+      }
+    });
+  }
+
+  String _formatDuration(Duration d) {
+    final minutes = d.inMinutes.remainder(60).toString();
+    final seconds = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return '$minutes:$seconds';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final provider = context.watch<AudioProvider>();
+    final song = provider.currentSong;
+
+    if (song == null) return const SizedBox.shrink();
+
+    return GestureDetector(
+      onTap: _openNowPlayingNormal,
+      onVerticalDragStart: _onVerticalDragStart,
+      onVerticalDragUpdate: _onVerticalDragUpdate,
+      onVerticalDragEnd: _onVerticalDragEnd,
       child: Container(
         margin: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+        padding: const EdgeInsets.fromLTRB(12, 7, 12, 8),
         decoration: BoxDecoration(
           gradient: const LinearGradient(
             colors: [Color(0xFF28154F), Color(0xFF170D33)],
@@ -66,6 +210,16 @@ class MiniPlayer extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            // Subtle Drag-Up Handle Indicator
+            Container(
+              width: 30,
+              height: 3,
+              margin: const EdgeInsets.only(bottom: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFC084FC).withOpacity(0.45),
+                borderRadius: BorderRadius.circular(3),
+              ),
+            ),
             Row(
               children: [
                 SongArtwork(song: song, size: 46, borderRadius: 12),
@@ -144,8 +298,6 @@ class MiniPlayer extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 6),
-
-            // Bottom Interactive Progress Bar + "current / total" Timestamp
             StreamBuilder<Duration>(
               stream: provider.player.positionStream,
               builder: (context, snapshot) {

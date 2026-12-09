@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/playlist_model.dart';
 import '../models/song_item.dart';
 import '../providers/audio_provider.dart';
 import '../theme/app_theme.dart';
@@ -8,6 +9,7 @@ import '../widgets/mini_player.dart';
 import '../widgets/song_tile.dart';
 import 'artists_tab.dart';
 import 'india_online_tab.dart';
+import 'playlist_detail_screen.dart';
 import 'playlists_tab.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -44,10 +46,50 @@ class _HomeScreenState extends State<HomeScreen>
         context.read<AudioProvider>().setActiveHomeTab(_tabController.index);
       }
     });
+
+    final provider = context.read<AudioProvider>();
+    provider.importedPlaylistNotifier.addListener(_onSharedPlaylistImported);
+    if (provider.importedPlaylistNotifier.value != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _onSharedPlaylistImported();
+      });
+    }
+  }
+
+  void _onSharedPlaylistImported() {
+    if (!mounted) return;
+    final provider = context.read<AudioProvider>();
+    final playlist = provider.importedPlaylistNotifier.value;
+    if (playlist == null) return;
+    provider.importedPlaylistNotifier.value = null;
+
+    final colors =
+        kPlaylistGradients[playlist.colorIndex % kPlaylistGradients.length];
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Saved shared playlist "${playlist.name}"!'),
+        backgroundColor: AppTheme.purpleVibrant,
+      ),
+    );
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => PlaylistDetailScreen(
+          title: playlist.name,
+          subtitle: 'Shared Streaming Playlist',
+          gradientColors: colors,
+          userPlaylistId: playlist.id,
+        ),
+      ),
+    );
   }
 
   @override
   void dispose() {
+    context
+        .read<AudioProvider>()
+        .importedPlaylistNotifier
+        .removeListener(_onSharedPlaylistImported);
     _tabController.dispose();
     _searchController.dispose();
     super.dispose();
@@ -56,8 +98,6 @@ class _HomeScreenState extends State<HomeScreen>
   @override
   Widget build(BuildContext context) {
     final provider = context.read<AudioProvider>();
-    final totalSongCount =
-        context.select<AudioProvider, int>((p) => p.totalSongCount);
     final isLoading = context.select<AudioProvider, bool>((p) => p.isLoading);
     final sortOption =
         context.select<AudioProvider, SortOption>((p) => p.sortOption);
@@ -69,7 +109,6 @@ class _HomeScreenState extends State<HomeScreen>
       backgroundColor: AppTheme.bgDark,
       body: Stack(
         children: [
-          // Top Flowing Neon Purple Silk Wave Backdrop
           Positioned(
             top: 0,
             left: 0,
@@ -88,7 +127,7 @@ class _HomeScreenState extends State<HomeScreen>
           SafeArea(
             child: Column(
               children: [
-                // Top App Header
+                // Top App Header (Local song count badge removed)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(18, 12, 8, 8),
                   child: Row(
@@ -123,28 +162,6 @@ class _HomeScreenState extends State<HomeScreen>
                           fontSize: 24,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.5,
-                        ),
-                      ),
-                      const SizedBox(width: 9),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF3E187A).withOpacity(0.85),
-                          borderRadius: BorderRadius.circular(20),
-                          border: Border.all(
-                            color: const Color(0xFFA855F7).withOpacity(0.45),
-                          ),
-                        ),
-                        child: Text(
-                          '$totalSongCount',
-                          style: const TextStyle(
-                            color: Color(0xFFE9D5FF),
-                            fontWeight: FontWeight.w800,
-                            fontSize: 12,
-                          ),
                         ),
                       ),
                       const Spacer(),
@@ -204,7 +221,6 @@ class _HomeScreenState extends State<HomeScreen>
                   ),
                 ),
 
-                // Local Library Search Input Field
                 if (_isSearching)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -231,10 +247,8 @@ class _HomeScreenState extends State<HomeScreen>
                     ),
                   ),
 
-                // Collapsible Tab-Aware DJ / Mix Card
                 if (!_isSearching && hasAnySongs) const DjModeCard(),
 
-                // Custom Icon-Above-Label Neon Tab Bar
                 Padding(
                   padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
                   child: Row(
@@ -332,7 +346,6 @@ class _HomeScreenState extends State<HomeScreen>
                   ),
                 ),
 
-                // Tab Views
                 Expanded(
                   child: isLoading
                       ? const Center(
@@ -352,7 +365,6 @@ class _HomeScreenState extends State<HomeScreen>
                         ),
                 ),
 
-                // Persistent Floating Neon Mini-Player
                 const MiniPlayer(),
               ],
             ),

@@ -12,10 +12,11 @@ class DjModeCard extends StatefulWidget {
 }
 
 class _DjModeCardState extends State<DjModeCard>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   bool _isExpanded = false;
   bool _showDjView = false;
   late final AnimationController _waveController;
+  late final AnimationController _vinylSpinController;
 
   @override
   void initState() {
@@ -24,11 +25,17 @@ class _DjModeCardState extends State<DjModeCard>
       vsync: this,
       duration: const Duration(milliseconds: 2400),
     )..repeat();
+
+    _vinylSpinController = AnimationController(
+      vsync: this,
+      duration: const Duration(seconds: 7),
+    );
   }
 
   @override
   void dispose() {
     _waveController.dispose();
+    _vinylSpinController.dispose();
     super.dispose();
   }
 
@@ -40,6 +47,16 @@ class _DjModeCardState extends State<DjModeCard>
     final songs = provider.filteredSongs;
     final selectedMode = provider.djSnippetSeconds; // 0 = Random Time, -1 = Famous
     final contextName = provider.currentTabContextName;
+
+    if (isAudioPlaying || isDjPlaying) {
+      if (!_vinylSpinController.isAnimating) {
+        _vinylSpinController.repeat();
+      }
+    } else {
+      if (_vinylSpinController.isAnimating) {
+        _vinylSpinController.stop();
+      }
+    }
 
     const options = [
       {'label': 'Random Time', 'value': 0},
@@ -77,17 +94,20 @@ class _DjModeCardState extends State<DjModeCard>
         borderRadius: BorderRadius.circular(23),
         child: Stack(
           children: [
-            // Glossy Purple Vinyl Disc Peeking From Bottom-Right Corner
+            // Slowly Spinning Glossy Purple Vinyl Disc at Bottom-Right
             if (_isExpanded)
               Positioned(
                 right: -34,
                 bottom: -16,
                 child: IgnorePointer(
-                  child: SizedBox(
-                    width: 108,
-                    height: 108,
-                    child: CustomPaint(
-                      painter: _GlossyPurpleVinylPainter(),
+                  child: RotationTransition(
+                    turns: _vinylSpinController,
+                    child: SizedBox(
+                      width: 108,
+                      height: 108,
+                      child: CustomPaint(
+                        painter: _GlossyPurpleVinylPainter(),
+                      ),
                     ),
                   ),
                 ),
@@ -102,7 +122,6 @@ class _DjModeCardState extends State<DjModeCard>
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  // Top Header Row (Never clips or truncates awkwardly)
                   InkWell(
                     onTap: () => setState(() => _isExpanded = !_isExpanded),
                     borderRadius: BorderRadius.circular(14),
@@ -179,7 +198,6 @@ class _DjModeCardState extends State<DjModeCard>
                         ),
                         const SizedBox(width: 8),
 
-                        // Action Pill Button
                         SizedBox(
                           height: 34,
                           child: ElevatedButton.icon(
@@ -246,7 +264,6 @@ class _DjModeCardState extends State<DjModeCard>
                     ),
                   ),
 
-                  // Collapsible Expanded Controls
                   AnimatedCrossFade(
                     firstChild:
                         const SizedBox(width: double.infinity, height: 0),
@@ -255,7 +272,6 @@ class _DjModeCardState extends State<DjModeCard>
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          // Dedicated Symmetrical Neon Audio Wave Strip (Zero Text Overlap)
                           SizedBox(
                             width: double.infinity,
                             height: 32,
@@ -272,8 +288,6 @@ class _DjModeCardState extends State<DjModeCard>
                             ),
                           ),
                           const SizedBox(height: 10),
-
-                          // Mode Selector Row (Responsive on all screen widths)
                           Row(
                             children: [
                               const Text(
@@ -325,8 +339,6 @@ class _DjModeCardState extends State<DjModeCard>
                             ],
                           ),
                           const SizedBox(height: 12),
-
-                          // Bottom Controls Padded Clear of the Right-Edge Vinyl Disc
                           Padding(
                             padding: const EdgeInsets.only(right: 68),
                             child: _showDjView
@@ -507,7 +519,6 @@ class _DjModeCardState extends State<DjModeCard>
   }
 }
 
-/// Renders a clean, centered, symmetric neon wave & equalizer bar strip
 class _CardSpectrumPainter extends CustomPainter {
   final double phase;
   final bool isActive;
@@ -523,7 +534,6 @@ class _CardSpectrumPainter extends CustomPainter {
     final step = size.width / bars;
     final centerY = size.height / 2;
 
-    // Subtle baseline glow line across the center
     final linePaint = Paint()
       ..shader = LinearGradient(
         colors: [
@@ -543,16 +553,16 @@ class _CardSpectrumPainter extends CustomPainter {
 
     for (int i = 0; i < bars; i++) {
       final t = i / (bars - 1);
-      // Smooth bell-curve taper at left & right edges
       final edgeEnvelope = pow(sin(t * pi), 1.35).toDouble();
       final symDist = (t - 0.5).abs() * 2.0;
 
       final w1 = 0.5 + 0.5 * cos(symDist * pi * 3.5 - phase * 2);
       final w2 = 0.5 + 0.5 * sin(symDist * pi * 7.0 + phase * 3);
-      final dynamicFactor = isActive ? (0.32 + 0.68 * (0.6 * w1 + 0.4 * w2)) : 0.38;
+      final dynamicFactor =
+          isActive ? (0.32 + 0.68 * (0.6 * w1 + 0.4 * w2)) : 0.38;
 
-      final halfHeight =
-          ((size.height * 0.46) * edgeEnvelope * dynamicFactor).clamp(1.5, size.height * 0.48);
+      final halfHeight = ((size.height * 0.46) * edgeEnvelope * dynamicFactor)
+          .clamp(1.5, size.height * 0.48);
       final x = i * step + step / 2;
 
       barPaint.color = Color.lerp(

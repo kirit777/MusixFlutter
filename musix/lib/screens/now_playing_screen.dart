@@ -81,6 +81,20 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final glowColor = provider.dynamicGlowColor;
     final accentColor = provider.dynamicAccentColor;
 
+    // Adaptive Play/Pause button gradient & high-contrast icon matching poster colors
+    final buttonGradient = LinearGradient(
+      colors: [
+        accentColor,
+        Color.lerp(accentColor, glowColor, 0.42)!,
+      ],
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+    );
+    final playIconColor =
+        ThemeData.estimateBrightnessForColor(accentColor) == Brightness.light
+            ? AppTheme.bgDark
+            : Colors.white;
+
     const slideLabels = ['Poster', 'Lyrics', 'Details'];
 
     return Scaffold(
@@ -444,7 +458,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
                       const SizedBox(height: 12),
 
-                      // Real-Time Seekbar & Timestamps
+                      // Real-Time Seekbar & Timestamps (Track + Thumb Indicator Synced to Poster Color)
                       StreamBuilder<Duration>(
                         stream: provider.player.positionStream,
                         builder: (context, snapshot) {
@@ -463,6 +477,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                               SliderTheme(
                                 data: SliderTheme.of(context).copyWith(
                                   activeTrackColor: accentColor,
+                                  inactiveTrackColor:
+                                      Colors.white.withOpacity(0.14),
+                                  thumbColor: Color.lerp(
+                                    accentColor,
+                                    Colors.white,
+                                    0.22,
+                                  ),
+                                  overlayColor: accentColor.withOpacity(0.24),
+                                  trackHeight: 4.5,
+                                  thumbShape: const RoundSliderThumbShape(
+                                    enabledThumbRadius: 7.0,
+                                  ),
                                 ),
                                 child: Slider(
                                   value: currentMs,
@@ -506,7 +532,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
                       const SizedBox(height: 10),
 
-                      // Main Transport Controls
+                      // Main Transport Controls (Play/Pause Synced to Poster Accent Color)
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
@@ -530,15 +556,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                           ),
                           GestureDetector(
                             onTap: provider.togglePlayPause,
-                            child: Container(
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 550),
+                              curve: Curves.easeOutCubic,
                               width: 72,
                               height: 72,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                gradient: AppTheme.primaryGradient,
+                                gradient: buttonGradient,
                                 boxShadow: [
                                   BoxShadow(
-                                    color: accentColor.withOpacity(0.48),
+                                    color: accentColor.withOpacity(0.52),
                                     blurRadius: 24,
                                     offset: const Offset(0, 8),
                                   ),
@@ -548,7 +576,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                 isPlaying
                                     ? Icons.pause_rounded
                                     : Icons.play_arrow_rounded,
-                                color: Colors.white,
+                                color: playIconColor,
                                 size: 40,
                               ),
                             ),
@@ -1017,7 +1045,6 @@ class _PosterBeatWavePainter extends CustomPainter {
 
       final pos = tangent.position;
 
-      // Unit outward normal perpendicular to straight edges & radial at corners
       var nx = tangent.vector.dy;
       var ny = -tangent.vector.dx;
       final nLen = sqrt(nx * nx + ny * ny);
@@ -1032,12 +1059,9 @@ class _PosterBeatWavePainter extends CustomPainter {
         ny = -ny;
       }
 
-      // Angle from center: cos(4 * theta) peaks at 1.0 on all 4 side centers
-      // (top, bottom, left, right) and tapers to 0.0 at all 4 rounded corners.
       final theta = atan2(toOutsideY, toOutsideX);
       final sideCenterEnvelope = pow(0.5 + 0.5 * cos(4 * theta), 1.45).toDouble();
 
-      // Secondary subtle harmonic modulation synced to live bass & mid frequencies
       final subWave = 0.5 + 0.5 * cos(8 * theta - phase * 6);
       final microWave = 0.5 + 0.5 * sin(16 * theta + phase * 8);
 

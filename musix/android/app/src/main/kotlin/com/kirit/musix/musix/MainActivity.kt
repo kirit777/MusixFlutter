@@ -2,8 +2,13 @@ package com.kirit.musix
 
 import android.Manifest
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -11,11 +16,17 @@ import android.media.RingtoneManager
 import android.media.audiofx.Visualizer
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.view.KeyEvent
+import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import com.ryanheise.audioservice.AudioServiceActivity
+import com.ryanheise.audioservice.MediaButtonReceiver
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
@@ -26,8 +37,9 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.sqrt
 
-class MainActivity : AudioServiceActivity() {
+class MainActivity : AudioServiceActivity(), SensorEventListener {
     private val ringtoneChannel = "com.kirit.musix/ringtone"
     private val visualizerMethodChannel = "com.kirit.musix/visualizer"
     private val beatEventChannel = "com.kirit.musix/beat_stream"
@@ -39,31 +51,180 @@ class MainActivity : AudioServiceActivity() {
     private var runningMidPeak = 18f
     private var prevBassNorm = 0f
 
+    // Double-Shake Detection (works even when phone screen is off while music plays)
+    private var sensorManager: SensorManager? = null
+    private var accelerometer: Sensor? = null
+    private var shakeWakeLock: PowerManager.WakeLock? = null
+    private val gravity = FloatArray(3)
+    private var firstShakeTimeMs = 0L
+    private var lastDoubleShakeTriggerMs = 0L
+
+    // Incoming shared playlist deep link
+    private var pendingDeepLink: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        extractDeepLinkFromIntent(intent)
+        initDoubleShakeSensor()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        extractDeepLinkFromIntent(intent)
+        pendingDeepLink?.let { link ->
+            MusixWidgetProvider.activeChannel?.invokeMethod("onDeepLink", link)
+            pendingDeepLink = null
+        }
+    }
+
+    private fun extractDeepLinkFromIntent(intent: Intent?) {
+        val data = intent?.dataString ?: return
+        if (data.startsWith("musix://playlist")) {
+            pendingDeepLink = data
+        }
+    }
+
+    private fun initDoubleShakeSensor() {
+        sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+        accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        shakeWakeLock = pm?.newWakeLock(
+            PowerManager.PARTIAL_WAKE_LOCK,
+            "Musix::DoubleShakeDetector"
+        )
+        accelerometer?.let { sensor ->
+            sensorManager?.registerListener(
+                this,
+                sensor,
+                SensorManager.SENSOR_DELAY_GAME
+            )
+        }
+    }
+
+    override fun onSensorChanged(event: SensorEvent?) {
+        if (event == null || event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+
+        val alpha = 0.8f
+        gravity[0] = alpha * gravity[0] + (1f - alpha) * event.values[0]
+        gravity[1] = alpha * gravity[1] + (1f - alpha) * event.values[1]
+        gravity[2] = alpha * gravity[2] + (1f - alpha) * event.values[2]
+
+        val lx = event.values[0] - gravity[0]
+        val ly = event.values[1] - gravity[1]
+        val lz = event.values[2] - gravity[2]
+        val linearAccel = sqrt(lx * lx + ly * ly + lz * lz)
+
+        if (linearAccel > 14.8f) {
+            val now = SystemClock.elapsedRealtime()
+            if (firstShakeTimeMs == 0L || (now - firstShakeTimeMs) > 1250L) {
+                firstShakeTimeMs = now
+            } else if ((now - firstShakeTimeMs) in 200L..1250L &&
+                (now - lastDoubleShakeTriggerMs) > 1600L
+            ) {
+                firstShakeTimeMs = 0L
+                lastDoubleShakeTriggerMs = now
+                triggerDoubleShakeNextTrack()
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+
+    private fun triggerDoubleShakeNextTrack() {
+        runOnUiThread {
+            if (MusixWidgetProvider.activeChannel != null) {
+                MusixWidgetProvider.activeChannel?.invokeMethod("widgetNext", null)
+            } else {
+                val mediaIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+                    component = android.content.ComponentName(
+                        this@MainActivity,
+                        MediaButtonReceiver::class.java
+                    )
+                    putExtra(
+                        Intent.EXTRA_KEY_EVENT,
+                        KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_MEDIA_NEXT)
+                    )
+                }
+                sendBroadcast(mediaIntent)
+            }
+        }
+    }
+
+    private fun updatePlaybackWakeAndScreenFlags(keepOn: Boolean) {
+        runOnUiThread {
+            if (keepOn) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (shakeWakeLock?.isHeld == false) {
+                    shakeWakeLock?.acquire(4 * 60 * 60 * 1000L)
+                }
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                if (shakeWakeLock?.isHeld == true) {
+                    shakeWakeLock?.release()
+                }
+            }
+        }
+    }
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        // 0. Home Screen Widget MethodChannel
+        // 0. Home Screen Widgets, Keep-Screen-On, Share Sheet & Deep Links
         val widgetChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             widgetChannelName
         )
         MusixWidgetProvider.activeChannel = widgetChannel
         widgetChannel.setMethodCallHandler { call, result ->
-            if (call.method == "updateWidget") {
-                val title = call.argument<String>("title") ?: "Musix"
-                val artist = call.argument<String>("artist") ?: "Tap to play your music"
-                val isPlaying = call.argument<Boolean>("isPlaying") ?: false
-                val artwork = call.argument<ByteArray>("artwork")
-                MusixWidgetProvider.updateWidgetState(
-                    this,
-                    title,
-                    artist,
-                    isPlaying,
-                    artwork
-                )
-                result.success(true)
-            } else {
-                result.notImplemented()
+            when (call.method) {
+                "updateWidget" -> {
+                    val title = call.argument<String>("title") ?: "Musix"
+                    val artist = call.argument<String>("artist") ?: "Tap to play your music"
+                    val isPlaying = call.argument<Boolean>("isPlaying") ?: false
+                    val isFavorite = call.argument<Boolean>("isFavorite") ?: false
+                    val isDjMode = call.argument<Boolean>("isDjMode") ?: false
+                    val artwork = call.argument<ByteArray>("artwork")
+                    MusixWidgetProvider.updateWidgetState(
+                        this,
+                        title,
+                        artist,
+                        isPlaying,
+                        isFavorite,
+                        isDjMode,
+                        artwork
+                    )
+                    result.success(true)
+                }
+
+                "setKeepScreenOn" -> {
+                    val keepOn = call.argument<Boolean>("keepOn") ?: false
+                    updatePlaybackWakeAndScreenFlags(keepOn)
+                    result.success(true)
+                }
+
+                "shareText" -> {
+                    val text = call.argument<String>("text") ?: ""
+                    val subject = call.argument<String>("subject") ?: "Musix Playlist"
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, subject)
+                        putExtra(Intent.EXTRA_TEXT, text)
+                    }
+                    val chooser = Intent.createChooser(sendIntent, "Share Playlist").apply {
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    startActivity(chooser)
+                    result.success(true)
+                }
+
+                "getInitialDeepLink" -> {
+                    val link = pendingDeepLink
+                    pendingDeepLink = null
+                    result.success(link)
+                }
+
+                else -> result.notImplemented()
             }
         }
 
@@ -254,6 +415,10 @@ class MainActivity : AudioServiceActivity() {
     }
 
     override fun onDestroy() {
+        sensorManager?.unregisterListener(this)
+        if (shakeWakeLock?.isHeld == true) {
+            shakeWakeLock?.release()
+        }
         MusixWidgetProvider.activeChannel = null
         releaseVisualizer()
         super.onDestroy()

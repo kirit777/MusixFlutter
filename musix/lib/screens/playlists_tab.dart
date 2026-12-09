@@ -53,7 +53,7 @@ class PlaylistsTab extends StatelessWidget {
     ];
 
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 95),
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 105),
       children: [
         const Text(
           'SMART AUTO-PLAYLISTS',
@@ -166,7 +166,6 @@ class PlaylistsTab extends StatelessWidget {
         const SizedBox(height: 24),
 
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
             const Text(
               'YOUR PLAYLISTS',
@@ -177,14 +176,29 @@ class PlaylistsTab extends StatelessWidget {
                 letterSpacing: 1.2,
               ),
             ),
+            const Spacer(),
+            OutlinedButton.icon(
+              onPressed: () => showImportPlaylistDialog(context),
+              icon: const Icon(Icons.download_rounded, size: 16),
+              label: const Text('Import'),
+              style: OutlinedButton.styleFrom(
+                foregroundColor: AppTheme.purpleGlow,
+                side: const BorderSide(color: AppTheme.purplePrimary),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
             ElevatedButton.icon(
               onPressed: () => showCreatePlaylistDialog(context),
               icon: const Icon(Icons.add_rounded, size: 18),
-              label: const Text('New Playlist'),
+              label: const Text('New'),
               style: ElevatedButton.styleFrom(
                 backgroundColor: AppTheme.purplePrimary,
                 foregroundColor: Colors.white,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
                 ),
@@ -220,7 +234,7 @@ class PlaylistsTab extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Group your favorite local or India Hits songs into custom playlists.',
+                  'Create a playlist and share it directly with friends, or tap Import to save a shared playlist.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppTheme.textSecondary,
@@ -284,12 +298,43 @@ class PlaylistsTab extends StatelessWidget {
                     fontSize: 12.5,
                   ),
                 ),
-                trailing: IconButton(
-                  icon: const Icon(
-                    Icons.delete_outline_rounded,
-                    color: AppTheme.textSecondary,
-                  ),
-                  onPressed: () => provider.deletePlaylist(playlist.id),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      tooltip: 'Share Playlist',
+                      icon: const Icon(
+                        Icons.share_rounded,
+                        color: AppTheme.purpleGlow,
+                        size: 20,
+                      ),
+                      onPressed: () {
+                        final songs = provider.getSongsForPlaylist(playlist);
+                        final onlineCount =
+                            songs.where((s) => s.isOnline).length;
+                        if (onlineCount == 0) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Add at least one Streaming song to share playable tracks with friends.',
+                              ),
+                              backgroundColor: AppTheme.bgElevated,
+                            ),
+                          );
+                          return;
+                        }
+                        provider.sharePlaylist(playlist);
+                      },
+                    ),
+                    IconButton(
+                      icon: const Icon(
+                        Icons.delete_outline_rounded,
+                        color: AppTheme.textSecondary,
+                        size: 20,
+                      ),
+                      onPressed: () => provider.deletePlaylist(playlist.id),
+                    ),
+                  ],
                 ),
               ),
             );
@@ -297,6 +342,95 @@ class PlaylistsTab extends StatelessWidget {
       ],
     );
   }
+}
+
+Future<void> showImportPlaylistDialog(BuildContext context) async {
+  final controller = TextEditingController();
+
+  await showDialog(
+    context: context,
+    builder: (ctx) {
+      return AlertDialog(
+        backgroundColor: AppTheme.bgCard,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(24),
+        ),
+        title: const Text(
+          'Import Shared Playlist',
+          style: TextStyle(
+            color: AppTheme.textPrimary,
+            fontWeight: FontWeight.w800,
+          ),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Paste the shared Musix playlist link or message from your friend:',
+              style: TextStyle(
+                color: AppTheme.textSecondary,
+                fontSize: 12.5,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              maxLines: 3,
+              autofocus: true,
+              style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13),
+              decoration: InputDecoration(
+                hintText: 'musix://playlist?d=...',
+                hintStyle: const TextStyle(color: AppTheme.textSecondary),
+                filled: true,
+                fillColor: AppTheme.bgElevated,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text(
+              'Cancel',
+              style: TextStyle(color: AppTheme.textSecondary),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () async {
+              final raw = controller.text.trim();
+              if (raw.isEmpty) return;
+              final provider = context.read<AudioProvider>();
+              final imported = await provider.importSharedPlaylist(raw);
+              if (!ctx.mounted) return;
+              Navigator.pop(ctx);
+
+              if (imported == null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  const SnackBar(
+                    content: Text('Invalid or empty playlist link'),
+                    backgroundColor: Colors.redAccent,
+                  ),
+                );
+              }
+            },
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppTheme.purplePrimary,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+              ),
+            ),
+            child: const Text('Save & Open'),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 Future<void> showCreatePlaylistDialog(

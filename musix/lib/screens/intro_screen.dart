@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import 'home_screen.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 class IntroScreen extends StatefulWidget {
   const IntroScreen({super.key});
@@ -44,7 +45,11 @@ class _IntroScreenState extends State<IntroScreen>
     super.dispose();
   }
 
-  void _goToHome() {
+  Future<void> _goToHome() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('musix_seen_intro', true);
+    if (!mounted) return;
+
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
         transitionDuration: const Duration(milliseconds: 450),

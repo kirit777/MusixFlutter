@@ -43,6 +43,16 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+
+            <!-- Shared Playlist Deep Link Receiver (musix://playlist?d=...) -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:host="playlist"
+                    android:scheme="musix" />
+            </intent-filter>
         </activity>
 
         <service
@@ -64,11 +74,26 @@
             </intent-filter>
         </receiver>
 
-        <!-- Neon Purple Home Screen App Widget -->
+        <!-- 1. Small Home Screen Widget (2x1 Clear Glass) -->
+        <receiver
+            android:name="com.kirit.musix.MusixSmallWidgetProvider"
+            android:exported="true"
+            android:label="Musix Mini (2x1)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.kirit.musix.WIDGET_TOGGLE" />
+                <action android:name="com.kirit.musix.WIDGET_NEXT" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/musix_widget_small_info" />
+        </receiver>
+
+        <!-- 2. Medium Home Screen Widget (4x1 Clear Glass) -->
         <receiver
             android:name="com.kirit.musix.MusixWidgetProvider"
             android:exported="true"
-            android:label="Musix Player">
+            android:label="Musix Bar (4x1)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.kirit.musix.WIDGET_TOGGLE" />
@@ -77,7 +102,25 @@
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"
-                android:resource="@xml/musix_widget_info" />
+                android:resource="@xml/musix_widget_medium_info" />
+        </receiver>
+
+        <!-- 3. Big Home Screen Widget (4x2 Clear Glass Studio) -->
+        <receiver
+            android:name="com.kirit.musix.MusixBigWidgetProvider"
+            android:exported="true"
+            android:label="Musix Studio (4x2)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.kirit.musix.WIDGET_TOGGLE" />
+                <action android:name="com.kirit.musix.WIDGET_NEXT" />
+                <action android:name="com.kirit.musix.WIDGET_PREV" />
+                <action android:name="com.kirit.musix.WIDGET_FAV" />
+                <action android:name="com.kirit.musix.WIDGET_DJ" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/musix_widget_big_info" />
         </receiver>
 
         <meta-data

@@ -92,7 +92,14 @@ class AudioProvider extends ChangeNotifier {
   int? _glowSongId;
   int? _lastWidgetSongId;
   bool? _lastWidgetPlaying;
+  bool? _lastWidgetFav;
+  bool? _lastWidgetDj;
   Uint8List? _lastWidgetArtwork;
+  bool _lastScreenAwakeState = false;
+
+  // Incoming Shared Playlist Notifier (triggers toast/navigation in UI when link opened)
+  final ValueNotifier<UserPlaylist?> importedPlaylistNotifier =
+      ValueNotifier<UserPlaylist?>(null);
 
   // Gapless DJ / Party Mashup Mode State
   bool _isDjMode = false;
@@ -324,7 +331,6 @@ class AudioProvider extends ChangeNotifier {
 
     _beatDetector.bindToPlayer(_player);
 
-    // Handle Home Screen Widget button commands (Prev / Play-Pause / Next)
     if (Platform.isAndroid) {
       _homeWidgetChannel.setMethodCallHandler((call) async {
         switch (call.method) {
@@ -341,6 +347,25 @@ class AudioProvider extends ChangeNotifier {
           case 'widgetPrev':
             await seekToPrevious();
             break;
+          case 'widgetFav':
+            final song = currentSong;
+            if (song != null) {
+              await toggleFavorite(song);
+            }
+            break;
+          case 'widgetDjToggle':
+            if (_isDjMode) {
+              await stopDjMode();
+            } else {
+              await startDjMode();
+            }
+            break;
+          case 'onDeepLink':
+            final link = call.arguments as String?;
+            if (link != null && link.isNotEmpty) {
+              await importSharedPlaylist(link);
+            }
+            break;
         }
       });
 
@@ -349,6 +374,15 @@ class AudioProvider extends ChangeNotifier {
           await _syncHardwareEqualizer();
         }
       });
+
+      // Check if app was launched from a shared `musix://playlist?d=...` link
+      try {
+        final initialLink =
+            await _homeWidgetChannel.invokeMethod<String>('getInitialDeepLink');
+        if (initialLink != null && initialLink.isNotEmpty) {
+          await importSharedPlaylist(initialLink);
+        }
+      } catch (_) {}
     }
 
     _player.currentIndexStream.listen((idx) {
@@ -399,6 +433,7 @@ class AudioProvider extends ChangeNotifier {
           _player.pause();
         }
       }
+      _syncKeepScreenOn();
       _syncHomeScreenWidget();
       notifyListeners();
     });
@@ -406,10 +441,23 @@ class AudioProvider extends ChangeNotifier {
     await checkAndRequestPermissions();
   }
 
+  Future<void> _syncKeepScreenOn() async {
+    if (!Platform.isAndroid) return;
+    final shouldKeepOn = _player.playing;
+    if (shouldKeepOn == _lastScreenAwakeState) return;
+    _lastScreenAwakeState = shouldKeepOn;
+    try {
+      await _homeWidgetChannel.invokeMethod('setKeepScreenOn', {
+        'keepOn': shouldKeepOn,
+      });
+    } catch (_) {}
+  }
+
   Future<void> _syncHomeScreenWidget({Uint8List? newArtwork}) async {
     if (!Platform.isAndroid) return;
     final song = currentSong;
     final playing = _player.playing;
+    final isFav = song != null ? isFavorite(song.id) : false;
 
     if (newArtwork != null) {
       _lastWidgetArtwork = newArtwork;
@@ -419,21 +467,74 @@ class AudioProvider extends ChangeNotifier {
 
     if (song?.id == _lastWidgetSongId &&
         playing == _lastWidgetPlaying &&
+        isFav == _lastWidgetFav &&
+        _isDjMode == _lastWidgetDj &&
         newArtwork == null) {
       return;
     }
 
     _lastWidgetSongId = song?.id;
     _lastWidgetPlaying = playing;
+    _lastWidgetFav = isFav;
+    _lastWidgetDj = _isDjMode;
 
     try {
       await _homeWidgetChannel.invokeMethod('updateWidget', {
         'title': song?.title ?? 'Musix',
         'artist': song?.artist ?? 'Tap to play your music',
+        'album': song?.album ?? 'Music • Audio • Beyond',
         'isPlaying': playing,
+        'isFavorite': isFav,
+        'isDjMode': _isDjMode,
         'artwork': _lastWidgetArtwork,
       });
     } catch (_) {}
+  }
+
+  // --- SHARE & IMPORT PLAYLISTS (PEER-TO-PEER STREAMING LINKS) ---
+  Future<void> sharePlaylist(UserPlaylist playlist) async {
+    final tracks = getSongsForPlaylist(playlist);
+    final onlineTracks = tracks.where((t) => t.isOnline).toList();
+    final shareLink = UserPlaylist.buildShareDeepLink(playlist, onlineTracks);
+
+    final message = 'Listen to my "${playlist.name}" playlist on Musix '
+        '(${onlineTracks.length} streaming tracks):\n$shareLink';
+
+    if (Platform.isAndroid) {
+      try {
+        await _homeWidgetChannel.invokeMethod('shareText', {
+          'text': message,
+          'subject': '${playlist.name} • Musix Playlist',
+        });
+      } catch (_) {}
+    }
+  }
+
+  Future<UserPlaylist?> importSharedPlaylist(String rawLinkOrCode) async {
+    final bundle = UserPlaylist.parseShareInput(rawLinkOrCode);
+    if (bundle == null || bundle.songs.isEmpty) return null;
+
+    for (final s in bundle.songs) {
+      await _persistOnlineSong(s);
+    }
+
+    final created = await createPlaylist(
+      bundle.name,
+      colorIndex: bundle.colorIndex,
+    );
+    await addSongsToPlaylist(
+      created.id,
+      bundle.songs.map((s) => s.id).toList(),
+      onlineSongs: bundle.songs,
+    );
+
+    final updated = _playlists.firstWhere(
+      (p) => p.id == created.id,
+      orElse: () => created,
+    );
+    importedPlaylistNotifier.value = updated;
+    notifyListeners();
+    return updated;
   }
 
   // --- ONLINE STREAMING METHODS ---
@@ -807,6 +908,7 @@ class AudioProvider extends ChangeNotifier {
     await _player.play();
 
     _onTrackChanged();
+    _syncHomeScreenWidget();
     notifyListeners();
   }
 
@@ -833,12 +935,65 @@ class AudioProvider extends ChangeNotifier {
     }
   }
 
-  void stopDjMode() {
+  /// Stops DJ Mode and replaces the clipped DJ queue with normal full-length songs
+  /// so clicking Next or Previous plays full songs cleanly from the start.
+  Future<void> stopDjMode({bool restoreFullQueue = true}) async {
+    final wasDj = _isDjMode;
+    final activeTrack = currentSong;
+    final wasPlaying = _player.playing;
+
     _isDjMode = false;
     _djPlaylist = null;
     _djClipDurations = [];
     djCountdownNotifier.value = 0;
-    _player.setVolume(1.0);
+    await _player.setVolume(1.0);
+
+    if (wasDj && restoreFullQueue) {
+      final basePool = (activeTrack != null && activeTrack.isOnline)
+          ? (_indiaSongs.isNotEmpty ? _indiaSongs : [activeTrack])
+          : (filteredSongs.isNotEmpty
+              ? filteredSongs
+              : (activeTrack != null ? [activeTrack] : <SongItem>[]));
+
+      if (basePool.isNotEmpty) {
+        int startIdx = activeTrack != null
+            ? basePool.indexWhere((s) => s.id == activeTrack.id)
+            : 0;
+        final rebuiltQueue = List<SongItem>.from(basePool);
+        if (startIdx < 0 && activeTrack != null) {
+          rebuiltQueue.insert(0, activeTrack);
+          startIdx = 0;
+        } else if (startIdx < 0) {
+          startIdx = 0;
+        }
+
+        _queue = rebuiltQueue;
+        _activeQueueIndex = startIdx;
+
+        final fullSources = _queue.map((song) {
+          return AudioSource.uri(
+            Uri.parse(song.uri),
+            tag: song.toMediaItem(),
+          );
+        }).toList();
+
+        final normalPlaylist = ConcatenatingAudioSource(
+          useLazyPreparation: true,
+          children: fullSources,
+        );
+
+        await _player.setAudioSource(
+          normalPlaylist,
+          initialIndex: startIdx,
+          initialPosition: Duration.zero,
+        );
+        if (wasPlaying) {
+          await _player.play();
+        }
+      }
+    }
+
+    _syncHomeScreenWidget();
     notifyListeners();
   }
 
@@ -849,7 +1004,7 @@ class AudioProvider extends ChangeNotifier {
     required int endMs,
   }) async {
     if (_isDjMode) {
-      stopDjMode();
+      await stopDjMode(restoreFullQueue: false);
     }
 
     _ringtoneStartMs = startMs;
@@ -1145,7 +1300,7 @@ class AudioProvider extends ChangeNotifier {
     if (songs.isEmpty) return;
 
     if (_isDjMode) {
-      stopDjMode();
+      await stopDjMode(restoreFullQueue: false);
     }
     _isRingtonePreviewActive = false;
 
@@ -1185,6 +1340,7 @@ class AudioProvider extends ChangeNotifier {
     } else {
       await _player.play();
     }
+    _syncKeepScreenOn();
     _syncHomeScreenWidget();
     notifyListeners();
   }
@@ -1274,6 +1430,7 @@ class AudioProvider extends ChangeNotifier {
         await _persistOnlineSong(song);
       }
     }
+    _syncHomeScreenWidget();
     notifyListeners();
     await _saveFavorites();
   }
@@ -1308,6 +1465,7 @@ class AudioProvider extends ChangeNotifier {
 
   @override
   void dispose() {
+    importedPlaylistNotifier.dispose();
     _beatDetector.dispose();
     djCountdownNotifier.dispose();
     _sleepTimer?.cancel();
