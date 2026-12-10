@@ -16,6 +16,7 @@ class SplashScreen extends StatefulWidget {
 class _SplashScreenState extends State<SplashScreen>
     with SingleTickerProviderStateMixin {
   late final AnimationController _pulseController;
+  bool _navigated = false;
 
   @override
   void initState() {
@@ -32,20 +33,30 @@ class _SplashScreenState extends State<SplashScreen>
     final provider = context.read<AudioProvider>();
     final prefsFuture = SharedPreferences.getInstance();
 
-    await Future.wait([
-      provider.init(),
-      Future.delayed(const Duration(milliseconds: 900)),
-    ]);
+    // Never allow initialization or background permission calls to hang SplashScreen
+    try {
+      await Future.wait([
+        provider.init().timeout(const Duration(seconds: 4)),
+        Future.delayed(const Duration(milliseconds: 650)),
+      ]);
+    } catch (_) {}
 
     final prefs = await prefsFuture;
     final hasSeenIntro = prefs.getBool('musix_seen_intro') ?? false;
 
-    if (!mounted) return;
+    if (!mounted || _navigated) return;
+    _navigated = true;
+
     Navigator.of(context).pushReplacement(
       MaterialPageRoute(
         builder: (_) => hasSeenIntro ? const HomeScreen() : const IntroScreen(),
       ),
     );
+
+    // Run any pending widget cold-start playback AFTER HomeScreen is active
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      provider.processPendingColdStartWidgetAction();
+    });
   }
 
   @override

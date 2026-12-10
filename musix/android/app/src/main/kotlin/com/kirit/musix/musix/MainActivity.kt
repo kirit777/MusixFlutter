@@ -13,6 +13,7 @@ import android.hardware.SensorManager
 import android.media.MediaCodec
 import android.media.MediaExtractor
 import android.media.MediaFormat
+import android.media.MediaScannerConnection
 import android.media.RingtoneManager
 import android.media.audiofx.Visualizer
 import android.net.Uri
@@ -260,6 +261,31 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
                     result.success(link)
                 }
 
+                "saveDownloadedAudio" -> {
+                    val tempPath = call.argument<String>("tempPath") ?: ""
+                    val title = call.argument<String>("title") ?: "Musix_Song"
+                    val artist = call.argument<String>("artist") ?: "Unknown Artist"
+                    val album = call.argument<String>("album") ?: "Musix Downloads"
+
+                    Thread {
+                        try {
+                            val saved = saveAudioFileToMusicLibrary(
+                                File(tempPath),
+                                title,
+                                artist,
+                                album
+                            )
+                            runOnUiThread {
+                                result.success(saved)
+                            }
+                        } catch (e: Exception) {
+                            runOnUiThread {
+                                result.error("DOWNLOAD_SAVE_ERROR", e.message, null)
+                            }
+                        }
+                    }.start()
+                }
+
                 else -> result.notImplemented()
             }
         }
@@ -354,6 +380,82 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
                     else -> result.notImplemented()
                 }
             }
+    }
+
+    private fun saveAudioFileToMusicLibrary(
+        tempFile: File,
+        title: String,
+        artist: String,
+        album: String
+    ): String? {
+        if (!tempFile.exists() || tempFile.length() == 0L) return null
+
+        val safeTitle = title
+            .replace(Regex("[^a-zA-Z0-9_\\- ]"), "")
+            .trim()
+            .ifEmpty { "Musix_Track" }
+        val fileName = "${safeTitle}_${System.currentTimeMillis() % 10000}.m4a"
+
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.TITLE, title.trim().ifEmpty { safeTitle })
+            put(MediaStore.MediaColumns.MIME_TYPE, "audio/mp4")
+            put(MediaStore.Audio.Media.ARTIST, artist)
+            put(MediaStore.Audio.Media.ALBUM, album)
+            put(MediaStore.Audio.Media.IS_MUSIC, true)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    "${Environment.DIRECTORY_MUSIC}/Musix"
+                )
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            } else {
+                val musicDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                    "Musix"
+                )
+                musicDir.mkdirs()
+                val dest = File(musicDir, fileName)
+                tempFile.copyTo(dest, overwrite = true)
+                put(MediaStore.MediaColumns.DATA, dest.absolutePath)
+            }
+        }
+
+        val collection = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        } else {
+            MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+        }
+
+        val uri = contentResolver.insert(collection, values) ?: return null
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            contentResolver.openOutputStream(uri)?.use { out ->
+                tempFile.inputStream().use { input ->
+                    input.copyTo(out)
+                }
+            }
+            val update = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            contentResolver.update(uri, update, null, null)
+        } else {
+            val musicDir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC),
+                "Musix"
+            )
+            val dest = File(musicDir, fileName)
+            MediaScannerConnection.scanFile(
+                this,
+                arrayOf(dest.absolutePath),
+                arrayOf("audio/mp4"),
+                null
+            )
+        }
+
+        tempFile.delete()
+        return uri.toString()
     }
 
     private fun attachVisualizerToSession(sessionId: Int): Boolean {

@@ -63,6 +63,47 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     return '$minutes:$seconds';
   }
 
+  Future<void> _handleDownload(
+    BuildContext context,
+    AudioProvider provider,
+    SongItem song,
+    Color accentColor,
+  ) async {
+    if (provider.isDownloadingSong(song.id)) return;
+
+    if (provider.isSongDownloaded(song)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('"${song.title}" is already saved in Music/Musix'),
+          backgroundColor: AppTheme.bgElevated,
+        ),
+      );
+      return;
+    }
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Downloading "${song.title}"...'),
+        backgroundColor: AppTheme.purpleVibrant,
+        duration: const Duration(seconds: 2),
+      ),
+    );
+
+    final ok = await provider.downloadOnlineSong(song);
+    if (!context.mounted) return;
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          ok
+              ? 'Saved "${song.title}" to Music/Musix & Local Songs!'
+              : 'Could not download track. Check your connection.',
+        ),
+        backgroundColor: ok ? AppTheme.purplePrimary : Colors.redAccent,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<AudioProvider>();
@@ -81,7 +122,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
     final glowColor = provider.dynamicGlowColor;
     final accentColor = provider.dynamicAccentColor;
 
-    // Adaptive Play/Pause button gradient & high-contrast icon matching poster colors
+    final isDownloading = provider.isDownloadingSong(song.id);
+    final downloadPct = provider.getDownloadProgress(song.id);
+    final isDownloaded = provider.isSongDownloaded(song);
+
     final buttonGradient = LinearGradient(
       colors: [
         accentColor,
@@ -262,7 +306,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                       setState(() => _activeSlide = index);
                     },
                     children: [
-                      // Slide 1: Album Poster with Clean Glowing Rounded-Square Equalizer Bars
                       Center(
                         child: ValueListenableBuilder<BeatFrame>(
                           valueListenable: provider.beatNotifier,
@@ -331,14 +374,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                           ),
                         ),
                       ),
-
-                      // Slide 2: Real-Time Synced Lyrics
                       const Padding(
                         padding: EdgeInsets.symmetric(horizontal: 16),
                         child: LyricsView(),
                       ),
-
-                      // Slide 3: Full Track Details Card
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: _TrackDetailsSlide(
@@ -417,7 +456,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                         ),
                       ),
 
-                      // News-Headline Marquee Song Title + Actions
+                      // News-Headline Marquee Song Title + Download (Streaming) + Playlist + Favorite
                       Row(
                         children: [
                           Expanded(
@@ -425,13 +464,46 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                               text: song.title,
                               style: const TextStyle(
                                 color: AppTheme.textPrimary,
-                                fontSize: 22,
+                                fontSize: 21,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -0.4,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 8),
+                          const SizedBox(width: 4),
+                          if (song.isOnline)
+                            IconButton(
+                              onPressed: () => _handleDownload(
+                                context,
+                                provider,
+                                song,
+                                accentColor,
+                              ),
+                              tooltip: isDownloaded
+                                  ? 'Saved to Device'
+                                  : 'Download to Device',
+                              icon: isDownloading
+                                  ? SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        value: downloadPct > 0.05
+                                            ? downloadPct
+                                            : null,
+                                        strokeWidth: 2.4,
+                                        color: accentColor,
+                                      ),
+                                    )
+                                  : Icon(
+                                      isDownloaded
+                                          ? Icons.download_done_rounded
+                                          : Icons.download_rounded,
+                                      color: isDownloaded
+                                          ? accentColor
+                                          : AppTheme.textSecondary,
+                                      size: 26,
+                                    ),
+                            ),
                           IconButton(
                             onPressed: () =>
                                 showAddToPlaylistSheet(context, song),
@@ -439,7 +511,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                             icon: const Icon(
                               Icons.playlist_add_rounded,
                               color: AppTheme.textSecondary,
-                              size: 27,
+                              size: 26,
                             ),
                           ),
                           IconButton(
@@ -450,7 +522,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                   : Icons.favorite_border_rounded,
                               color:
                                   isFav ? accentColor : AppTheme.textSecondary,
-                              size: 28,
+                              size: 27,
                             ),
                           ),
                         ],
@@ -458,7 +530,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
                       const SizedBox(height: 12),
 
-                      // Real-Time Seekbar & Timestamps (Track + Thumb Indicator Synced to Poster Color)
+                      // Real-Time Seekbar & Timestamps
                       StreamBuilder<Duration>(
                         stream: provider.player.positionStream,
                         builder: (context, snapshot) {
@@ -532,7 +604,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
                       const SizedBox(height: 10),
 
-                      // Main Transport Controls (Play/Pause Synced to Poster Accent Color)
+                      // Main Transport Controls
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
@@ -606,7 +678,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
                       const SizedBox(height: 16),
 
-                      // Bottom Utility Bar (Equalizer + Ringtone Cutter + Speed + Sleep)
+                      // Bottom Utility Bar (Equalizer + Ringtone Cutter / Download + Speed + Sleep)
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -645,12 +717,12 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                 ),
                               ),
                             ),
-                            if (!song.isOnline) ...[
-                              Container(
-                                width: 1,
-                                height: 18,
-                                color: Colors.white12,
-                              ),
+                            Container(
+                              width: 1,
+                              height: 18,
+                              color: Colors.white12,
+                            ),
+                            if (!song.isOnline)
                               TextButton.icon(
                                 onPressed: () {
                                   Navigator.push(
@@ -674,8 +746,33 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                     fontSize: 12,
                                   ),
                                 ),
+                              )
+                            else
+                              TextButton.icon(
+                                onPressed: () => _handleDownload(
+                                  context,
+                                  provider,
+                                  song,
+                                  accentColor,
+                                ),
+                                icon: Icon(
+                                  isDownloaded
+                                      ? Icons.download_done_rounded
+                                      : Icons.download_rounded,
+                                  color: accentColor,
+                                  size: 17,
+                                ),
+                                label: Text(
+                                  isDownloading
+                                      ? '${(downloadPct * 100).round()}%'
+                                      : (isDownloaded ? 'Saved' : 'Save'),
+                                  style: const TextStyle(
+                                    color: AppTheme.textPrimary,
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 12,
+                                  ),
+                                ),
                               ),
-                            ],
                             Container(
                               width: 1,
                               height: 18,
@@ -968,8 +1065,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
   }
 }
 
-/// Paints clean, glowing rounded-cap equalizer bars around the rounded-square
-/// poster contour with symmetrical center-side wave peaks that react to beats.
 class _PosterBeatWavePainter extends CustomPainter {
   final double posterSize;
   final double cornerRadius;
@@ -995,7 +1090,6 @@ class _PosterBeatWavePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final center = Offset(size.width / 2, size.height / 2);
 
-    // 1. Soft unclipped radial glow behind the bars
     final bloomRadius = (size.width / 2) * (0.86 + 0.14 * bass);
     final bloomPaint = Paint()
       ..shader = RadialGradient(
@@ -1008,7 +1102,6 @@ class _PosterBeatWavePainter extends CustomPainter {
       ).createShader(Rect.fromCircle(center: center, radius: bloomRadius));
     canvas.drawCircle(center, bloomRadius, bloomPaint);
 
-    // 2. Rounded-square baseline offset cleanly outside the poster edge
     final trackSize = posterSize + 14.0 + (3.0 * bass);
     final trackRect = Rect.fromCenter(
       center: center,

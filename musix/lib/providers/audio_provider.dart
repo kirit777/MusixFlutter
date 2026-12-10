@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:just_audio/just_audio.dart';
 import 'package:on_audio_query/on_audio_query.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:permission_handler/permission_handler.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/lyric_line.dart';
@@ -42,6 +43,9 @@ class AudioProvider extends ChangeNotifier {
 
   final OnAudioQuery _audioQuery = OnAudioQuery();
 
+  bool _isInitialized = false;
+  Future<void>? _initFuture;
+
   List<SongItem> _allSongs = [];
   List<SongItem> _queue = [];
   List<SongItem> _lastSavedQueue = [];
@@ -52,6 +56,11 @@ class AudioProvider extends ChangeNotifier {
   List<UserPlaylist> _playlists = [];
 
   final Map<int, SongItem> _savedOnlineSongs = {};
+
+  // Streaming Song Download State
+  final Set<int> _downloadingSongIds = {};
+  final Map<int, double> _downloadProgress = {};
+  final Set<String> _downloadedTrackKeys = {};
 
   int _activeHomeTabIndex = 0;
 
@@ -175,6 +184,21 @@ class AudioProvider extends ChangeNotifier {
 
   double get eqMinDb => _eqParameters?.minDecibels ?? -15.0;
   double get eqMaxDb => _eqParameters?.maxDecibels ?? 15.0;
+
+  // Download State Helpers
+  bool isDownloadingSong(int songId) => _downloadingSongIds.contains(songId);
+  double getDownloadProgress(int songId) => _downloadProgress[songId] ?? 0.0;
+
+  String _trackKey(SongItem song) =>
+      '${song.title.trim().toLowerCase()}|${song.artist.trim().toLowerCase()}';
+
+  bool isSongDownloaded(SongItem song) {
+    if (!song.isOnline) return true;
+    final key = _trackKey(song);
+    if (_downloadedTrackKeys.contains(key)) return true;
+    final normTitle = song.title.trim().toLowerCase();
+    return _allSongs.any((local) => local.title.trim().toLowerCase() == normTitle);
+  }
 
   List<String> get bandLabels {
     final bands = _eqParameters?.bands;
@@ -315,143 +339,167 @@ class AudioProvider extends ChangeNotifier {
     return _allSongs.isNotEmpty ? _allSongs : _indiaSongs;
   }
 
-  Future<void> init() async {
-    await _loadSavedOnlineSongs();
-    await _loadFavorites();
-    await _loadEqSettings();
-    await _loadPlaylists();
-    await _loadPlayCounts();
-    await _loadLastSavedQueue();
-
-    _beatDetector.bindToPlayer(_player);
-
-    if (Platform.isAndroid) {
-      _homeWidgetChannel.setMethodCallHandler((call) async {
-        switch (call.method) {
-          case 'widgetToggle':
-            await _executeWidgetCommand('widgetToggle', coldStart: false);
-            break;
-          case 'widgetNext':
-            await _executeWidgetCommand('widgetNext', coldStart: false);
-            break;
-          case 'widgetPrev':
-            await _executeWidgetCommand('widgetPrev', coldStart: false);
-            break;
-          case 'widgetFav':
-            await _executeWidgetCommand('widgetFav', coldStart: false);
-            break;
-          case 'widgetDjToggle':
-            await _executeWidgetCommand('widgetDjToggle', coldStart: false);
-            break;
-          case 'widgetShuffle':
-            await _executeWidgetCommand('widgetShuffle', coldStart: false);
-            break;
-          case 'onWidgetCommand':
-            final args = call.arguments as Map?;
-            final act = args?['action'] as String?;
-            final cold = (args?['coldStart'] as bool?) ?? false;
-            if (act != null) {
-              await _executeWidgetCommand(act, coldStart: cold);
-            }
-            break;
-          case 'onDeepLink':
-            final link = call.arguments as String?;
-            if (link != null && link.isNotEmpty) {
-              await importSharedPlaylist(link);
-            }
-            break;
-        }
-      });
-
-      _player.androidAudioSessionIdStream.listen((sessionId) async {
-        if (sessionId != null) {
-          await _syncHardwareEqualizer();
-        }
-      });
-
-      try {
-        final initialLink =
-            await _homeWidgetChannel.invokeMethod<String>('getInitialDeepLink');
-        if (initialLink != null && initialLink.isNotEmpty) {
-          await importSharedPlaylist(initialLink);
-        }
-      } catch (_) {}
+  /// Idempotent initialization so reopening the Activity while audio runs in the
+  /// background never re-runs permission dialogs or stalls on SplashScreen.
+  Future<void> init() {
+    if (_isInitialized) {
+      _isLoading = false;
+      return Future.value();
     }
+    _initFuture ??= _runInit();
+    return _initFuture!;
+  }
 
-    _player.currentIndexStream.listen((idx) {
-      if (!_isRingtonePreviewActive && idx != null) {
-        _activeQueueIndex = idx;
-        _saveCurrentQueueIndex(idx);
-        if (_isDjMode && idx < _djClipDurations.length) {
-          djCountdownNotifier.value = _djClipDurations[idx];
-          if (idx >= _queue.length - 6) {
-            _appendMoreDjClips();
+  Future<void> _runInit() async {
+    try {
+      await _loadSavedOnlineSongs();
+      await _loadDownloadedKeys();
+      await _loadFavorites();
+      await _loadEqSettings();
+      await _loadPlaylists();
+      await _loadPlayCounts();
+      await _loadLastSavedQueue();
+
+      _beatDetector.bindToPlayer(_player);
+
+      if (Platform.isAndroid) {
+        _homeWidgetChannel.setMethodCallHandler((call) async {
+          switch (call.method) {
+            case 'widgetToggle':
+              await _executeWidgetCommand('widgetToggle', coldStart: false);
+              break;
+            case 'widgetNext':
+              await _executeWidgetCommand('widgetNext', coldStart: false);
+              break;
+            case 'widgetPrev':
+              await _executeWidgetCommand('widgetPrev', coldStart: false);
+              break;
+            case 'widgetFav':
+              await _executeWidgetCommand('widgetFav', coldStart: false);
+              break;
+            case 'widgetDjToggle':
+              await _executeWidgetCommand('widgetDjToggle', coldStart: false);
+              break;
+            case 'widgetShuffle':
+              await _executeWidgetCommand('widgetShuffle', coldStart: false);
+              break;
+            case 'onWidgetCommand':
+              final args = call.arguments as Map?;
+              final act = args?['action'] as String?;
+              final cold = (args?['coldStart'] as bool?) ?? false;
+              if (act != null) {
+                await _executeWidgetCommand(act, coldStart: cold);
+              }
+              break;
+            case 'onDeepLink':
+              final link = call.arguments as String?;
+              if (link != null && link.isNotEmpty) {
+                await importSharedPlaylist(link);
+              }
+              break;
+          }
+        });
+
+        _player.androidAudioSessionIdStream.listen((sessionId) async {
+          if (sessionId != null) {
+            await _syncHardwareEqualizer();
+          }
+        });
+
+        try {
+          final initialLink =
+              await _homeWidgetChannel.invokeMethod<String>('getInitialDeepLink');
+          if (initialLink != null && initialLink.isNotEmpty) {
+            await importSharedPlaylist(initialLink);
+          }
+        } catch (_) {}
+      }
+
+      _player.currentIndexStream.listen((idx) {
+        if (!_isRingtonePreviewActive && idx != null) {
+          _activeQueueIndex = idx;
+          _saveCurrentQueueIndex(idx);
+          if (_isDjMode && idx < _djClipDurations.length) {
+            djCountdownNotifier.value = _djClipDurations[idx];
+            if (idx >= _queue.length - 6) {
+              _appendMoreDjClips();
+            }
+          }
+          _onTrackChanged();
+          notifyListeners();
+        }
+      });
+
+      _player.positionStream.listen((pos) {
+        final posMs = pos.inMilliseconds;
+
+        if (_isRingtonePreviewActive &&
+            _player.playing &&
+            !_isLoopingBackPreview) {
+          if (posMs >= _ringtoneEndMs) {
+            _isLoopingBackPreview = true;
+            _player
+                .seek(Duration(milliseconds: _ringtoneStartMs))
+                .whenComplete(() {
+              _isLoopingBackPreview = false;
+            });
           }
         }
-        _onTrackChanged();
-        notifyListeners();
-      }
-    });
 
-    _player.positionStream.listen((pos) {
-      final posMs = pos.inMilliseconds;
-
-      if (_isRingtonePreviewActive && _player.playing && !_isLoopingBackPreview) {
-        if (posMs >= _ringtoneEndMs) {
-          _isLoopingBackPreview = true;
-          _player.seek(Duration(milliseconds: _ringtoneStartMs)).whenComplete(() {
-            _isLoopingBackPreview = false;
-          });
+        if (_isDjMode && _player.playing) {
+          final idx = _player.currentIndex ?? _activeQueueIndex;
+          final targetSec = (idx >= 0 && idx < _djClipDurations.length)
+              ? _djClipDurations[idx]
+              : 15;
+          final totalMs = _player.duration?.inMilliseconds ?? (targetSec * 1000);
+          final remSec = ((totalMs - posMs) / 1000).ceil().clamp(0, targetSec);
+          if (djCountdownNotifier.value != remSec) {
+            djCountdownNotifier.value = remSec;
+          }
         }
-      }
 
-      if (_isDjMode && _player.playing) {
-        final idx = _player.currentIndex ?? _activeQueueIndex;
-        final targetSec = (idx >= 0 && idx < _djClipDurations.length)
-            ? _djClipDurations[idx]
-            : 15;
-        final totalMs = _player.duration?.inMilliseconds ?? (targetSec * 1000);
-        final remSec = ((totalMs - posMs) / 1000).ceil().clamp(0, targetSec);
-        if (djCountdownNotifier.value != remSec) {
-          djCountdownNotifier.value = remSec;
+        final currentSec = posMs ~/ 1000;
+        if (_player.playing && currentSec != _lastWidgetSyncSec) {
+          _lastWidgetSyncSec = currentSec;
+          _syncHomeScreenWidget();
         }
-      }
+      });
 
-      final currentSec = posMs ~/ 1000;
-      if (_player.playing && currentSec != _lastWidgetSyncSec) {
-        _lastWidgetSyncSec = currentSec;
+      _player.playerStateStream.listen((state) {
+        if (state.processingState == ProcessingState.completed) {
+          if (_isRingtonePreviewActive) {
+            _player.seek(Duration(milliseconds: _ringtoneStartMs));
+          } else if (!_isDjMode) {
+            _player.seek(Duration.zero, index: 0);
+            _player.pause();
+          }
+        }
+        _syncKeepScreenOn();
         _syncHomeScreenWidget();
-      }
-    });
+        notifyListeners();
+      });
 
-    _player.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed) {
-        if (_isRingtonePreviewActive) {
-          _player.seek(Duration(milliseconds: _ringtoneStartMs));
-        } else if (!_isDjMode) {
-          _player.seek(Duration.zero, index: 0);
-          _player.pause();
-        }
-      }
-      _syncKeepScreenOn();
-      _syncHomeScreenWidget();
+      await checkAndRequestPermissions();
+      _isInitialized = true;
+    } finally {
+      _isLoading = false;
       notifyListeners();
-    });
-
-    await checkAndRequestPermissions();
-
-    // Execute any pending cold-start widget button press once library & saved queue are ready
-    if (Platform.isAndroid) {
-      try {
-        final pending = await _homeWidgetChannel
-            .invokeMapMethod<String, dynamic>('getPendingWidgetAction');
-        final act = pending?['action'] as String?;
-        final cold = (pending?['coldStart'] as bool?) ?? false;
-        if (act != null && act.isNotEmpty) {
-          await _executeWidgetCommand(act, coldStart: cold);
-        }
-      } catch (_) {}
     }
+  }
+
+  /// Called by SplashScreen immediately after HomeScreen mounts so cold-start
+  /// widget actions start playback and minimize cleanly without trapping SplashScreen.
+  Future<void> processPendingColdStartWidgetAction() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final pending = await _homeWidgetChannel
+          .invokeMapMethod<String, dynamic>('getPendingWidgetAction');
+      final act = pending?['action'] as String?;
+      final cold = (pending?['coldStart'] as bool?) ?? false;
+      if (act != null && act.isNotEmpty) {
+        await _executeWidgetCommand(act, coldStart: cold);
+      }
+    } catch (_) {}
   }
 
   Future<void> _executeWidgetCommand(
@@ -547,11 +595,110 @@ class AudioProvider extends ChangeNotifier {
     }
 
     if (coldStart && _player.playing && Platform.isAndroid) {
-      await Future.delayed(const Duration(milliseconds: 450));
+      await Future.delayed(const Duration(milliseconds: 350));
       try {
         await _homeWidgetChannel.invokeMethod('minimizeToBackground');
       } catch (_) {}
     }
+  }
+
+  // --- DOWNLOAD STREAMING SONG TO DEVICE MUSIC LIBRARY ---
+  Future<bool> downloadOnlineSong(SongItem song) async {
+    if (!song.isOnline || song.uri.isEmpty) return false;
+    if (_downloadingSongIds.contains(song.id)) return false;
+
+    _downloadingSongIds.add(song.id);
+    _downloadProgress[song.id] = 0.02;
+    notifyListeners();
+
+    http.Client? client;
+    File? tempFile;
+
+    try {
+      final tempDir = await getTemporaryDirectory();
+      tempFile = File(
+        '${tempDir.path}/musix_dl_${DateTime.now().millisecondsSinceEpoch}.m4a',
+      );
+
+      client = http.Client();
+      final request = http.Request('GET', Uri.parse(song.uri));
+      request.headers['User-Agent'] =
+          'Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0 Mobile Safari/537.36';
+
+      final streamedResponse =
+          await client.send(request).timeout(const Duration(seconds: 25));
+
+      if (streamedResponse.statusCode != 200 &&
+          streamedResponse.statusCode != 206) {
+        throw Exception('HTTP ${streamedResponse.statusCode}');
+      }
+
+      final totalBytes = streamedResponse.contentLength ?? 0;
+      int receivedBytes = 0;
+      final sink = tempFile.openWrite();
+
+      await for (final chunk in streamedResponse.stream) {
+        sink.add(chunk);
+        receivedBytes += chunk.length;
+        if (totalBytes > 0) {
+          final pct = (receivedBytes / totalBytes).clamp(0.05, 0.96);
+          if ((pct - (_downloadProgress[song.id] ?? 0)).abs() >= 0.04) {
+            _downloadProgress[song.id] = pct;
+            notifyListeners();
+          }
+        }
+      }
+
+      await sink.flush();
+      await sink.close();
+
+      if (Platform.isAndroid) {
+        final savedUri = await _homeWidgetChannel.invokeMethod<String>(
+          'saveDownloadedAudio',
+          {
+            'tempPath': tempFile.path,
+            'title': song.title,
+            'artist': song.artist,
+            'album': song.album,
+          },
+        );
+        if (savedUri == null || savedUri.isEmpty) {
+          throw Exception('Could not save to Music folder');
+        }
+      }
+
+      _downloadedTrackKeys.add(_trackKey(song));
+      await _saveDownloadedKeys();
+      await fetchLibrary();
+      return true;
+    } catch (e) {
+      debugPrint('Streaming download error: $e');
+      if (tempFile != null && await tempFile.exists()) {
+        await tempFile.delete().catchError((_) => tempFile!);
+      }
+      return false;
+    } finally {
+      client?.close();
+      _downloadingSongIds.remove(song.id);
+      _downloadProgress.remove(song.id);
+      notifyListeners();
+    }
+  }
+
+  Future<void> _loadDownloadedKeys() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getStringList('musix_downloaded_keys') ?? [];
+    _downloadedTrackKeys
+      ..clear()
+      ..addAll(saved);
+  }
+
+  Future<void> _saveDownloadedKeys() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setStringList(
+      'musix_downloaded_keys',
+      _downloadedTrackKeys.toList(),
+    );
   }
 
   Future<void> _saveLastQueue(List<SongItem> songs, int index) async {
@@ -1373,17 +1520,39 @@ class AudioProvider extends ChangeNotifier {
     bool granted = false;
 
     if (Platform.isAndroid) {
-      final audioStatus = await Permission.audio.request();
-      if (audioStatus.isGranted) {
-        granted = true;
-      } else {
-        final storageStatus = await Permission.storage.request();
-        granted = storageStatus.isGranted;
+      // Check existing grants first so background widget wakes never hang on Activity permission dialogs
+      granted = await Permission.audio.isGranted ||
+          await Permission.storage.isGranted;
+
+      if (!granted) {
+        final audioStatus = await Permission.audio
+            .request()
+            .timeout(const Duration(seconds: 3), onTimeout: () => PermissionStatus.denied);
+        if (audioStatus.isGranted) {
+          granted = true;
+        } else {
+          final storageStatus = await Permission.storage
+              .request()
+              .timeout(const Duration(seconds: 3), onTimeout: () => PermissionStatus.denied);
+          granted = storageStatus.isGranted;
+        }
       }
-      await Permission.notification.request();
-      final micStatus = await Permission.microphone.request();
-      if (micStatus.isGranted) {
+
+      if (!await Permission.notification.isGranted) {
+        await Permission.notification
+            .request()
+            .timeout(const Duration(seconds: 2), onTimeout: () => PermissionStatus.denied);
+      }
+
+      if (await Permission.microphone.isGranted) {
         await _beatDetector.retryAttach(_player);
+      } else {
+        final micStatus = await Permission.microphone
+            .request()
+            .timeout(const Duration(seconds: 2), onTimeout: () => PermissionStatus.denied);
+        if (micStatus.isGranted) {
+          await _beatDetector.retryAttach(_player);
+        }
       }
     } else {
       granted = await _audioQuery.permissionsStatus();
