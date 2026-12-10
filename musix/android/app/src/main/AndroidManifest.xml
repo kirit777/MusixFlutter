@@ -74,11 +74,11 @@
             </intent-filter>
         </receiver>
 
-        <!-- 1. Small Home Screen Widget (2x1 Clear Glass) -->
+        <!-- 1. Small Home Screen Widget (2x2 Frosted Glass) -->
         <receiver
             android:name="com.kirit.musix.MusixSmallWidgetProvider"
             android:exported="true"
-            android:label="Musix Mini (2x1)">
+            android:label="Musix Mini (2x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.kirit.musix.WIDGET_TOGGLE" />
@@ -89,11 +89,11 @@
                 android:resource="@xml/musix_widget_small_info" />
         </receiver>
 
-        <!-- 2. Medium Home Screen Widget (4x1 Clear Glass) -->
+        <!-- 2. Medium Home Screen Widget (4x2 Frosted Glass) -->
         <receiver
             android:name="com.kirit.musix.MusixWidgetProvider"
             android:exported="true"
-            android:label="Musix Bar (4x1)">
+            android:label="Musix Bar (4x2)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.kirit.musix.WIDGET_TOGGLE" />
@@ -105,11 +105,11 @@
                 android:resource="@xml/musix_widget_medium_info" />
         </receiver>
 
-        <!-- 3. Big Home Screen Widget (4x2 Clear Glass Studio) -->
+        <!-- 3. Big Home Screen Widget (4x4 Frosted Glass Studio) -->
         <receiver
             android:name="com.kirit.musix.MusixBigWidgetProvider"
             android:exported="true"
-            android:label="Musix Studio (4x2)">
+            android:label="Musix Studio (4x4)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.kirit.musix.WIDGET_TOGGLE" />
@@ -117,6 +117,7 @@
                 <action android:name="com.kirit.musix.WIDGET_PREV" />
                 <action android:name="com.kirit.musix.WIDGET_FAV" />
                 <action android:name="com.kirit.musix.WIDGET_DJ" />
+                <action android:name="com.kirit.musix.WIDGET_SHUFFLE" />
             </intent-filter>
             <meta-data
                 android:name="android.appwidget.provider"

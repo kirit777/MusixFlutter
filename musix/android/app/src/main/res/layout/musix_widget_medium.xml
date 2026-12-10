@@ -3,56 +3,58 @@
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/musix_widget_clear_bg"
+    android:background="@drawable/musix_widget_glass_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal"
-    android:padding="11dp">
+    android:paddingStart="12dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="12dp"
+    android:paddingBottom="8dp">
 
-    <!-- Album Art + Corner App Icon -->
-    <RelativeLayout
+    <ImageView
+        android:id="@+id/widget_artwork"
         android:layout_width="56dp"
-        android:layout_height="56dp">
+        android:layout_height="56dp"
+        android:contentDescription="Album Art"
+        android:scaleType="centerCrop"
+        android:src="@mipmap/ic_launcher" />
 
-        <ImageView
-            android:id="@+id/widget_artwork"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:contentDescription="Album Art"
-            android:scaleType="centerCrop"
-            android:src="@mipmap/ic_launcher" />
-
-        <ImageView
-            android:id="@+id/widget_app_icon"
-            android:layout_width="18dp"
-            android:layout_height="18dp"
-            android:layout_alignParentEnd="true"
-            android:layout_alignParentBottom="true"
-            android:contentDescription="Musix"
-            android:scaleType="centerCrop"
-            android:src="@mipmap/ic_launcher" />
-    </RelativeLayout>
-
-    <!-- Brand + Title + Artist -->
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="11dp"
+        android:layout_marginStart="10dp"
         android:layout_marginEnd="8dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
-        <TextView
-            android:layout_width="wrap_content"
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:letterSpacing="0.14"
-            android:shadowColor="#AA000000"
-            android:shadowDx="0"
-            android:shadowDy="1"
-            android:shadowRadius="2"
-            android:text="MUSIX"
-            android:textColor="#E9D5FF"
-            android:textSize="9.5sp"
-            android:textStyle="bold" />
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <ImageView
+                android:id="@+id/widget_app_icon"
+                android:layout_width="14dp"
+                android:layout_height="14dp"
+                android:contentDescription="Musix App Icon"
+                android:scaleType="centerCrop"
+                android:src="@mipmap/ic_launcher" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:letterSpacing="0.10"
+                android:shadowColor="#66000000"
+                android:shadowDx="0"
+                android:shadowDy="1"
+                android:shadowRadius="2"
+                android:text="MUSIX STUDIO"
+                android:textColor="#F1F5F9"
+                android:textSize="9sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <TextView
             android:id="@+id/widget_title"
@@ -61,65 +63,82 @@
             android:layout_marginTop="1dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:shadowColor="#AA000000"
+            android:shadowColor="#66000000"
             android:shadowDx="0"
             android:shadowDy="1"
             android:shadowRadius="3"
-            android:text="Musix Player"
+            android:text="Musix Studio"
             android:textColor="#FFFFFF"
-            android:textSize="14.5sp"
+            android:textSize="14sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_artist"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
             android:ellipsize="end"
             android:maxLines="1"
-            android:shadowColor="#AA000000"
+            android:shadowColor="#55000000"
             android:shadowDx="0"
             android:shadowDy="1"
             android:shadowRadius="3"
-            android:text="Tap to play your music"
-            android:textColor="#E2D9F3"
-            android:textSize="11.5sp" />
+            android:text="Tap Play to start music"
+            android:textColor="#E5E7EB"
+            android:textSize="11sp" />
+
+        <ProgressBar
+            android:id="@+id/widget_progress"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="3.5dp"
+            android:layout_marginTop="5dp"
+            android:max="100"
+            android:progress="0"
+            android:progressDrawable="@drawable/musix_widget_progress" />
     </LinearLayout>
 
-    <!-- Prev / Play-Pause / Next -->
-    <ImageView
-        android:id="@+id/widget_btn_prev"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:clickable="true"
-        android:contentDescription="Previous"
-        android:focusable="true"
-        android:padding="4dp"
-        android:scaleType="fitCenter"
-        android:src="@drawable/ic_widget_prev" />
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
 
-    <ImageView
-        android:id="@+id/widget_btn_play"
-        android:layout_width="42dp"
-        android:layout_height="42dp"
-        android:layout_marginStart="4dp"
-        android:layout_marginEnd="4dp"
-        android:background="@drawable/musix_widget_play_btn"
-        android:clickable="true"
-        android:contentDescription="Play or Pause"
-        android:focusable="true"
-        android:padding="9dp"
-        android:scaleType="fitCenter"
-        android:src="@drawable/ic_widget_play" />
+        <ImageView
+            android:id="@+id/widget_btn_prev"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:background="@drawable/musix_widget_glass_circle"
+            android:clickable="true"
+            android:contentDescription="Previous"
+            android:focusable="true"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_prev" />
 
-    <ImageView
-        android:id="@+id/widget_btn_next"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:clickable="true"
-        android:contentDescription="Next"
-        android:focusable="true"
-        android:padding="4dp"
-        android:scaleType="fitCenter"
-        android:src="@drawable/ic_widget_next" />
+        <ImageView
+            android:id="@+id/widget_btn_play"
+            android:layout_width="42dp"
+            android:layout_height="42dp"
+            android:layout_marginStart="5dp"
+            android:layout_marginEnd="5dp"
+            android:background="@drawable/musix_widget_play_btn"
+            android:clickable="true"
+            android:contentDescription="Play or Pause"
+            android:focusable="true"
+            android:padding="10dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_play" />
+
+        <ImageView
+            android:id="@+id/widget_btn_next"
+            android:layout_width="32dp"
+            android:layout_height="32dp"
+            android:background="@drawable/musix_widget_glass_circle"
+            android:clickable="true"
+            android:contentDescription="Next"
+            android:focusable="true"
+            android:padding="7dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/ic_widget_next" />
+    </LinearLayout>
 </LinearLayout>

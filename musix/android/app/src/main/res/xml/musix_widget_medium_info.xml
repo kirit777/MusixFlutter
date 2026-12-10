@@ -2,7 +2,7 @@
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/musix_widget_medium"
     android:minWidth="250dp"
-    android:minHeight="68dp"
+    android:minHeight="58dp"
     android:previewImage="@mipmap/ic_launcher"
     android:resizeMode="horizontal"
     android:targetCellWidth="4"

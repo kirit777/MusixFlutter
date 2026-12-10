@@ -44,6 +44,8 @@ class AudioProvider extends ChangeNotifier {
 
   List<SongItem> _allSongs = [];
   List<SongItem> _queue = [];
+  List<SongItem> _lastSavedQueue = [];
+  int _lastSavedQueueIndex = 0;
   int _activeQueueIndex = 0;
   Set<int> _favoriteIds = {};
   Map<int, int> _playCounts = {};
@@ -87,24 +89,22 @@ class AudioProvider extends ChangeNotifier {
   bool _isLoadingLyrics = false;
   int? _loadedLyricsSongId;
 
-  // Dynamic Album Color Glow State
+  // Dynamic Album Color Glow & Home Widget State
   AlbumGlowColors _glowColors = AlbumGlowColors.defaultPurple;
   int? _glowSongId;
   int? _lastWidgetSongId;
-  bool? _lastWidgetPlaying;
-  bool? _lastWidgetFav;
-  bool? _lastWidgetDj;
+  int _lastWidgetSyncSec = -1;
   Uint8List? _lastWidgetArtwork;
   bool _lastScreenAwakeState = false;
 
-  // Incoming Shared Playlist Notifier (triggers toast/navigation in UI when link opened)
+  // Incoming Shared Playlist Notifier
   final ValueNotifier<UserPlaylist?> importedPlaylistNotifier =
       ValueNotifier<UserPlaylist?>(null);
 
   // Gapless DJ / Party Mashup Mode State
   bool _isDjMode = false;
   bool _isAppendingDj = false;
-  int _djSnippetSeconds = 0; // 0 = Random Time (5..40s), -1 = Famous
+  int _djSnippetSeconds = 0;
   String _djActiveSourceLabel = 'Local Songs';
   ConcatenatingAudioSource? _djPlaylist;
   List<int> _djClipDurations = [];
@@ -144,39 +144,32 @@ class AudioProvider extends ChangeNotifier {
   int get totalSongCount => _allSongs.length;
   int get activeHomeTabIndex => _activeHomeTabIndex;
 
-  // Online Streaming Getters
   List<SongItem> get indiaSongs => _indiaSongs;
   bool get isLoadingIndiaSongs => _isLoadingIndiaSongs;
   bool get isLoadingMoreIndiaSongs => _isLoadingMoreIndiaSongs;
   bool get hasMoreIndiaSongs => _hasMoreIndiaSongs;
   String get selectedIndiaCategory => _selectedIndiaCategory;
 
-  // Online Artists Getters
   List<OnlineArtist> get onlineArtists => _onlineArtists;
   bool get isLoadingOnlineArtists => _isLoadingOnlineArtists;
 
-  // Equalizer Getters
   bool get eqEnabled => _eqEnabled;
   String get eqPreset => _eqPreset;
   List<double> get bandGains => List.unmodifiable(_bandGains);
   double get bassBoostDb => _bassBoostDb;
   AndroidEqualizerParameters? get eqParameters => _eqParameters;
 
-  // Lyrics Getters
   LyricsData? get currentLyrics => _currentLyrics;
   bool get isLoadingLyrics => _isLoadingLyrics;
 
-  // Dynamic Color Getters
   Color get dynamicGlowColor => _glowColors.dominant;
   Color get dynamicAccentColor => _glowColors.accent;
 
-  // DJ Mode Getters
   bool get isDjMode => _isDjMode;
   int get djSnippetSeconds => _djSnippetSeconds;
   int get djRemainingSeconds => djCountdownNotifier.value;
   String get djActiveSourceLabel => _djActiveSourceLabel;
 
-  // Ringtone Preview Getters
   bool get isRingtonePreviewPlaying =>
       _isRingtonePreviewActive && _player.playing;
 
@@ -328,6 +321,7 @@ class AudioProvider extends ChangeNotifier {
     await _loadEqSettings();
     await _loadPlaylists();
     await _loadPlayCounts();
+    await _loadLastSavedQueue();
 
     _beatDetector.bindToPlayer(_player);
 
@@ -335,29 +329,29 @@ class AudioProvider extends ChangeNotifier {
       _homeWidgetChannel.setMethodCallHandler((call) async {
         switch (call.method) {
           case 'widgetToggle':
-            if (_queue.isEmpty && _allSongs.isNotEmpty) {
-              await playSongs(filteredSongs, initialIndex: 0, shuffle: true);
-            } else {
-              await togglePlayPause();
-            }
+            await _executeWidgetCommand('widgetToggle', coldStart: false);
             break;
           case 'widgetNext':
-            await seekToNext();
+            await _executeWidgetCommand('widgetNext', coldStart: false);
             break;
           case 'widgetPrev':
-            await seekToPrevious();
+            await _executeWidgetCommand('widgetPrev', coldStart: false);
             break;
           case 'widgetFav':
-            final song = currentSong;
-            if (song != null) {
-              await toggleFavorite(song);
-            }
+            await _executeWidgetCommand('widgetFav', coldStart: false);
             break;
           case 'widgetDjToggle':
-            if (_isDjMode) {
-              await stopDjMode();
-            } else {
-              await startDjMode();
+            await _executeWidgetCommand('widgetDjToggle', coldStart: false);
+            break;
+          case 'widgetShuffle':
+            await _executeWidgetCommand('widgetShuffle', coldStart: false);
+            break;
+          case 'onWidgetCommand':
+            final args = call.arguments as Map?;
+            final act = args?['action'] as String?;
+            final cold = (args?['coldStart'] as bool?) ?? false;
+            if (act != null) {
+              await _executeWidgetCommand(act, coldStart: cold);
             }
             break;
           case 'onDeepLink':
@@ -375,7 +369,6 @@ class AudioProvider extends ChangeNotifier {
         }
       });
 
-      // Check if app was launched from a shared `musix://playlist?d=...` link
       try {
         final initialLink =
             await _homeWidgetChannel.invokeMethod<String>('getInitialDeepLink');
@@ -388,6 +381,7 @@ class AudioProvider extends ChangeNotifier {
     _player.currentIndexStream.listen((idx) {
       if (!_isRingtonePreviewActive && idx != null) {
         _activeQueueIndex = idx;
+        _saveCurrentQueueIndex(idx);
         if (_isDjMode && idx < _djClipDurations.length) {
           djCountdownNotifier.value = _djClipDurations[idx];
           if (idx >= _queue.length - 6) {
@@ -422,6 +416,12 @@ class AudioProvider extends ChangeNotifier {
           djCountdownNotifier.value = remSec;
         }
       }
+
+      final currentSec = posMs ~/ 1000;
+      if (_player.playing && currentSec != _lastWidgetSyncSec) {
+        _lastWidgetSyncSec = currentSec;
+        _syncHomeScreenWidget();
+      }
     });
 
     _player.playerStateStream.listen((state) {
@@ -439,6 +439,153 @@ class AudioProvider extends ChangeNotifier {
     });
 
     await checkAndRequestPermissions();
+
+    // Execute any pending cold-start widget button press once library & saved queue are ready
+    if (Platform.isAndroid) {
+      try {
+        final pending = await _homeWidgetChannel
+            .invokeMapMethod<String, dynamic>('getPendingWidgetAction');
+        final act = pending?['action'] as String?;
+        final cold = (pending?['coldStart'] as bool?) ?? false;
+        if (act != null && act.isNotEmpty) {
+          await _executeWidgetCommand(act, coldStart: cold);
+        }
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _executeWidgetCommand(
+    String command, {
+    required bool coldStart,
+  }) async {
+    Future<void> ensureQueueReady({bool shuffleIfFresh = false}) async {
+      if (_queue.isNotEmpty) return;
+
+      if (_lastSavedQueue.isNotEmpty) {
+        final validSaved = _lastSavedQueue
+            .where((s) => s.isOnline || File(s.filePath).existsSync())
+            .toList();
+        if (validSaved.isNotEmpty) {
+          final safeIdx =
+              _lastSavedQueueIndex.clamp(0, validSaved.length - 1);
+          await playSongs(
+            validSaved,
+            initialIndex: safeIdx,
+            shuffle: shuffleIfFresh,
+          );
+          return;
+        }
+      }
+
+      if (filteredSongs.isNotEmpty) {
+        await playSongs(
+          filteredSongs,
+          initialIndex: 0,
+          shuffle: shuffleIfFresh,
+        );
+        return;
+      }
+
+      if (_indiaSongs.isEmpty) {
+        await fetchIndiaOnlineSongs(reset: true);
+      }
+      if (_indiaSongs.isNotEmpty) {
+        await playSongs(
+          _indiaSongs,
+          initialIndex: 0,
+          shuffle: shuffleIfFresh,
+        );
+      }
+    }
+
+    switch (command) {
+      case 'widgetToggle':
+        if (_queue.isEmpty) {
+          await ensureQueueReady();
+        } else {
+          await togglePlayPause();
+        }
+        break;
+      case 'widgetNext':
+        if (_queue.isEmpty) {
+          await ensureQueueReady();
+        }
+        await seekToNext();
+        break;
+      case 'widgetPrev':
+        if (_queue.isEmpty) {
+          await ensureQueueReady();
+        }
+        await seekToPrevious();
+        break;
+      case 'widgetShuffle':
+        if (_queue.isEmpty) {
+          await ensureQueueReady(shuffleIfFresh: true);
+        } else {
+          await toggleShuffle();
+          if (!_player.playing) {
+            await _player.play();
+          }
+        }
+        break;
+      case 'widgetDjToggle':
+        if (_isDjMode) {
+          await stopDjMode();
+        } else {
+          if (_allSongs.isEmpty && _indiaSongs.isEmpty) {
+            await fetchIndiaOnlineSongs(reset: true);
+          }
+          await startDjMode();
+        }
+        break;
+      case 'widgetFav':
+        final song = currentSong;
+        if (song != null) {
+          await toggleFavorite(song);
+        }
+        break;
+    }
+
+    if (coldStart && _player.playing && Platform.isAndroid) {
+      await Future.delayed(const Duration(milliseconds: 450));
+      try {
+        await _homeWidgetChannel.invokeMethod('minimizeToBackground');
+      } catch (_) {}
+    }
+  }
+
+  Future<void> _saveLastQueue(List<SongItem> songs, int index) async {
+    _lastSavedQueue = List.from(songs.take(40));
+    _lastSavedQueueIndex = index;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final encoded = jsonEncode(
+        _lastSavedQueue.map((s) => s.toJson()).toList(),
+      );
+      await prefs.setString('musix_last_queue', encoded);
+      await prefs.setInt('musix_last_queue_index', index);
+    } catch (_) {}
+  }
+
+  Future<void> _saveCurrentQueueIndex(int index) async {
+    _lastSavedQueueIndex = index;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('musix_last_queue_index', index);
+    } catch (_) {}
+  }
+
+  Future<void> _loadLastSavedQueue() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('musix_last_queue');
+      _lastSavedQueueIndex = prefs.getInt('musix_last_queue_index') ?? 0;
+      if (raw == null || raw.isEmpty) return;
+      final list = jsonDecode(raw) as List<dynamic>;
+      _lastSavedQueue = list
+          .map((item) => SongItem.fromJson(item as Map<String, dynamic>))
+          .toList();
+    } catch (_) {}
   }
 
   Future<void> _syncKeepScreenOn() async {
@@ -458,6 +605,8 @@ class AudioProvider extends ChangeNotifier {
     final song = currentSong;
     final playing = _player.playing;
     final isFav = song != null ? isFavorite(song.id) : false;
+    final posMs = _player.position.inMilliseconds;
+    final durMs = _player.duration?.inMilliseconds ?? (song?.durationMs ?? 0);
 
     if (newArtwork != null) {
       _lastWidgetArtwork = newArtwork;
@@ -465,33 +614,24 @@ class AudioProvider extends ChangeNotifier {
       _lastWidgetArtwork = null;
     }
 
-    if (song?.id == _lastWidgetSongId &&
-        playing == _lastWidgetPlaying &&
-        isFav == _lastWidgetFav &&
-        _isDjMode == _lastWidgetDj &&
-        newArtwork == null) {
-      return;
-    }
-
     _lastWidgetSongId = song?.id;
-    _lastWidgetPlaying = playing;
-    _lastWidgetFav = isFav;
-    _lastWidgetDj = _isDjMode;
 
     try {
       await _homeWidgetChannel.invokeMethod('updateWidget', {
-        'title': song?.title ?? 'Musix',
-        'artist': song?.artist ?? 'Tap to play your music',
+        'title': song?.title ?? 'Musix Studio',
+        'artist': song?.artist ?? 'Tap Play to start music',
         'album': song?.album ?? 'Music • Audio • Beyond',
         'isPlaying': playing,
         'isFavorite': isFav,
         'isDjMode': _isDjMode,
+        'positionMs': posMs,
+        'durationMs': durMs,
         'artwork': _lastWidgetArtwork,
       });
     } catch (_) {}
   }
 
-  // --- SHARE & IMPORT PLAYLISTS (PEER-TO-PEER STREAMING LINKS) ---
+  // --- SHARE & IMPORT PLAYLISTS ---
   Future<void> sharePlaylist(UserPlaylist playlist) async {
     final tracks = getSongsForPlaylist(playlist);
     final onlineTracks = tracks.where((t) => t.isOnline).toList();
@@ -798,7 +938,7 @@ class AudioProvider extends ChangeNotifier {
         .toList();
   }
 
-  // --- GAPLESS TAB-AWARE DJ / PARTY MASHUP MODE (RANDOM TIME 5..40s & FAMOUS) ---
+  // --- GAPLESS TAB-AWARE DJ / PARTY MASHUP MODE ---
   Future<void> setDjSnippetSeconds(int modeValue) async {
     _djSnippetSeconds = modeValue;
     notifyListeners();
@@ -890,6 +1030,7 @@ class AudioProvider extends ChangeNotifier {
     _djClipDurations = durations;
     _activeQueueIndex = 0;
     djCountdownNotifier.value = durations.first;
+    _saveLastQueue(batch, 0);
 
     _djPlaylist = ConcatenatingAudioSource(
       useLazyPreparation: false,
@@ -935,8 +1076,6 @@ class AudioProvider extends ChangeNotifier {
     }
   }
 
-  /// Stops DJ Mode and replaces the clipped DJ queue with normal full-length songs
-  /// so clicking Next or Previous plays full songs cleanly from the start.
   Future<void> stopDjMode({bool restoreFullQueue = true}) async {
     final wasDj = _isDjMode;
     final activeTrack = currentSong;
@@ -969,6 +1108,7 @@ class AudioProvider extends ChangeNotifier {
 
         _queue = rebuiltQueue;
         _activeQueueIndex = startIdx;
+        _saveLastQueue(rebuiltQueue, startIdx);
 
         final fullSources = _queue.map((song) {
           return AudioSource.uri(
@@ -1306,6 +1446,8 @@ class AudioProvider extends ChangeNotifier {
 
     _queue = List.from(songs);
     _activeQueueIndex = initialIndex;
+    _saveLastQueue(songs, initialIndex);
+
     final sources = _queue.map((song) {
       return AudioSource.uri(
         Uri.parse(song.uri),

@@ -1,6 +1,7 @@
 package com.kirit.musix
 
 import android.Manifest
+import android.content.ComponentName
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -51,7 +52,6 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
     private var runningMidPeak = 18f
     private var prevBassNorm = 0f
 
-    // Double-Shake Detection (works even when phone screen is off while music plays)
     private var sensorManager: SensorManager? = null
     private var accelerometer: Sensor? = null
     private var shakeWakeLock: PowerManager.WakeLock? = null
@@ -59,29 +59,45 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
     private var firstShakeTimeMs = 0L
     private var lastDoubleShakeTriggerMs = 0L
 
-    // Incoming shared playlist deep link
     private var pendingDeepLink: String? = null
+    private var pendingWidgetAction: String? = null
+    private var pendingWidgetColdStart: Boolean = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        extractDeepLinkFromIntent(intent)
+        extractExtrasFromIntent(intent)
         initDoubleShakeSensor()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractDeepLinkFromIntent(intent)
+        extractExtrasFromIntent(intent)
         pendingDeepLink?.let { link ->
             MusixWidgetProvider.activeChannel?.invokeMethod("onDeepLink", link)
             pendingDeepLink = null
         }
+        pendingWidgetAction?.let { action ->
+            if (MusixWidgetProvider.activeChannel != null) {
+                MusixWidgetProvider.activeChannel?.invokeMethod(
+                    "onWidgetCommand",
+                    mapOf("action" to action, "coldStart" to pendingWidgetColdStart)
+                )
+                pendingWidgetAction = null
+                pendingWidgetColdStart = false
+            }
+        }
     }
 
-    private fun extractDeepLinkFromIntent(intent: Intent?) {
-        val data = intent?.dataString ?: return
-        if (data.startsWith("musix://playlist")) {
+    private fun extractExtrasFromIntent(intent: Intent?) {
+        val data = intent?.dataString
+        if (data != null && data.startsWith("musix://playlist")) {
             pendingDeepLink = data
+        }
+        val widgetAction = intent?.getStringExtra("widget_action")
+        if (!widgetAction.isNullOrEmpty()) {
+            pendingWidgetAction = widgetAction
+            pendingWidgetColdStart = intent.getBooleanExtra("from_widget_cold_start", false)
         }
     }
 
@@ -137,7 +153,7 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
                 MusixWidgetProvider.activeChannel?.invokeMethod("widgetNext", null)
             } else {
                 val mediaIntent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
-                    component = android.content.ComponentName(
+                    component = ComponentName(
                         this@MainActivity,
                         MediaButtonReceiver::class.java
                     )
@@ -170,7 +186,6 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
 
-        // 0. Home Screen Widgets, Keep-Screen-On, Share Sheet & Deep Links
         val widgetChannel = MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             widgetChannelName
@@ -179,11 +194,13 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
         widgetChannel.setMethodCallHandler { call, result ->
             when (call.method) {
                 "updateWidget" -> {
-                    val title = call.argument<String>("title") ?: "Musix"
-                    val artist = call.argument<String>("artist") ?: "Tap to play your music"
+                    val title = call.argument<String>("title") ?: "Musix Studio"
+                    val artist = call.argument<String>("artist") ?: "Tap Play to start music"
                     val isPlaying = call.argument<Boolean>("isPlaying") ?: false
                     val isFavorite = call.argument<Boolean>("isFavorite") ?: false
                     val isDjMode = call.argument<Boolean>("isDjMode") ?: false
+                    val positionMs = (call.argument<Number>("positionMs") ?: 0L).toLong()
+                    val durationMs = (call.argument<Number>("durationMs") ?: 0L).toLong()
                     val artwork = call.argument<ByteArray>("artwork")
                     MusixWidgetProvider.updateWidgetState(
                         this,
@@ -192,8 +209,27 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
                         isPlaying,
                         isFavorite,
                         isDjMode,
+                        positionMs,
+                        durationMs,
                         artwork
                     )
+                    result.success(true)
+                }
+
+                "getPendingWidgetAction" -> {
+                    val act = pendingWidgetAction
+                    val cold = pendingWidgetColdStart
+                    pendingWidgetAction = null
+                    pendingWidgetColdStart = false
+                    if (act != null) {
+                        result.success(mapOf("action" to act, "coldStart" to cold))
+                    } else {
+                        result.success(null)
+                    }
+                }
+
+                "minimizeToBackground" -> {
+                    moveTaskToBack(true)
                     result.success(true)
                 }
 
@@ -228,7 +264,6 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
             }
         }
 
-        // 1. Real-time FFT Beat Stream EventChannel
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, beatEventChannel)
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
@@ -240,7 +275,6 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
                 }
             })
 
-        // 2. Visualizer Control MethodChannel
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, visualizerMethodChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -257,7 +291,6 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
                 }
             }
 
-        // 3. Ringtone Cutter MethodChannel
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ringtoneChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
