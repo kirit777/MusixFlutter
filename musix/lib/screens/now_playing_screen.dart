@@ -456,7 +456,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                         ),
                       ),
 
-                      // News-Headline Marquee Song Title + Download (Streaming) + Playlist + Favorite
+                      // News-Headline Marquee Song Title + Playlist + Favorite
                       Row(
                         children: [
                           Expanded(
@@ -464,46 +464,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                               text: song.title,
                               style: const TextStyle(
                                 color: AppTheme.textPrimary,
-                                fontSize: 21,
+                                fontSize: 22,
                                 fontWeight: FontWeight.w800,
                                 letterSpacing: -0.4,
                               ),
                             ),
                           ),
-                          const SizedBox(width: 4),
-                          if (song.isOnline)
-                            IconButton(
-                              onPressed: () => _handleDownload(
-                                context,
-                                provider,
-                                song,
-                                accentColor,
-                              ),
-                              tooltip: isDownloaded
-                                  ? 'Saved to Device'
-                                  : 'Download to Device',
-                              icon: isDownloading
-                                  ? SizedBox(
-                                      width: 22,
-                                      height: 22,
-                                      child: CircularProgressIndicator(
-                                        value: downloadPct > 0.05
-                                            ? downloadPct
-                                            : null,
-                                        strokeWidth: 2.4,
-                                        color: accentColor,
-                                      ),
-                                    )
-                                  : Icon(
-                                      isDownloaded
-                                          ? Icons.download_done_rounded
-                                          : Icons.download_rounded,
-                                      color: isDownloaded
-                                          ? accentColor
-                                          : AppTheme.textSecondary,
-                                      size: 26,
-                                    ),
-                            ),
+                          const SizedBox(width: 8),
                           IconButton(
                             onPressed: () =>
                                 showAddToPlaylistSheet(context, song),
@@ -511,7 +478,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                             icon: const Icon(
                               Icons.playlist_add_rounded,
                               color: AppTheme.textSecondary,
-                              size: 26,
+                              size: 27,
                             ),
                           ),
                           IconButton(
@@ -522,7 +489,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                   : Icons.favorite_border_rounded,
                               color:
                                   isFav ? accentColor : AppTheme.textSecondary,
-                              size: 27,
+                              size: 28,
                             ),
                           ),
                         ],
@@ -678,7 +645,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
 
                       const SizedBox(height: 16),
 
-                      // Bottom Utility Bar (Equalizer + Ringtone Cutter / Download + Speed + Sleep)
+                      // Bottom Utility Bar (Equalizer + Cut / Save + Speed + Sleep)
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 6,
@@ -755,13 +722,25 @@ class _NowPlayingScreenState extends State<NowPlayingScreen>
                                   song,
                                   accentColor,
                                 ),
-                                icon: Icon(
-                                  isDownloaded
-                                      ? Icons.download_done_rounded
-                                      : Icons.download_rounded,
-                                  color: accentColor,
-                                  size: 17,
-                                ),
+                                icon: isDownloading
+                                    ? SizedBox(
+                                        width: 15,
+                                        height: 15,
+                                        child: CircularProgressIndicator(
+                                          value: downloadPct > 0.05
+                                              ? downloadPct
+                                              : null,
+                                          strokeWidth: 2.0,
+                                          color: accentColor,
+                                        ),
+                                      )
+                                    : Icon(
+                                        isDownloaded
+                                            ? Icons.download_done_rounded
+                                            : Icons.download_rounded,
+                                        color: accentColor,
+                                        size: 17,
+                                      ),
                                 label: Text(
                                   isDownloading
                                       ? '${(downloadPct * 100).round()}%'

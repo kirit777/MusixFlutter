@@ -3,7 +3,9 @@ import 'package:provider/provider.dart';
 import '../models/song_item.dart';
 import '../providers/audio_provider.dart';
 import '../theme/app_theme.dart';
+import '../widgets/playlist_qr_sheet.dart';
 import 'playlist_detail_screen.dart';
+import 'qr_scanner_screen.dart';
 
 const List<List<Color>> kPlaylistGradients = [
   [Color(0xFF7C3AED), Color(0xFFA855F7)],
@@ -179,8 +181,8 @@ class PlaylistsTab extends StatelessWidget {
             const Spacer(),
             OutlinedButton.icon(
               onPressed: () => showImportPlaylistDialog(context),
-              icon: const Icon(Icons.download_rounded, size: 16),
-              label: const Text('Import'),
+              icon: const Icon(Icons.qr_code_scanner_rounded, size: 16),
+              label: const Text('Scan / Import'),
               style: OutlinedButton.styleFrom(
                 foregroundColor: AppTheme.purpleGlow,
                 side: const BorderSide(color: AppTheme.purplePrimary),
@@ -234,7 +236,7 @@ class PlaylistsTab extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 const Text(
-                  'Create a playlist and share it directly with friends, or tap Import to save a shared playlist.',
+                  'Create a playlist and share its QR code with friends, or tap Scan / Import to add a friend\'s playlist.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: AppTheme.textSecondary,
@@ -302,29 +304,14 @@ class PlaylistsTab extends StatelessWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     IconButton(
-                      tooltip: 'Share Playlist',
+                      tooltip: 'Share QR / Link',
                       icon: const Icon(
-                        Icons.share_rounded,
+                        Icons.qr_code_2_rounded,
                         color: AppTheme.purpleGlow,
-                        size: 20,
+                        size: 22,
                       ),
-                      onPressed: () {
-                        final songs = provider.getSongsForPlaylist(playlist);
-                        final onlineCount =
-                            songs.where((s) => s.isOnline).length;
-                        if (onlineCount == 0) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Add at least one Streaming song to share playable tracks with friends.',
-                              ),
-                              backgroundColor: AppTheme.bgElevated,
-                            ),
-                          );
-                          return;
-                        }
-                        provider.sharePlaylist(playlist);
-                      },
+                      onPressed: () =>
+                          showPlaylistQrShareSheet(context, playlist),
                     ),
                     IconButton(
                       icon: const Icon(
@@ -356,7 +343,7 @@ Future<void> showImportPlaylistDialog(BuildContext context) async {
           borderRadius: BorderRadius.circular(24),
         ),
         title: const Text(
-          'Import Shared Playlist',
+          'Add Shared Playlist',
           style: TextStyle(
             color: AppTheme.textPrimary,
             fontWeight: FontWeight.w800,
@@ -364,20 +351,44 @@ Future<void> showImportPlaylistDialog(BuildContext context) async {
         ),
         content: Column(
           mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            ElevatedButton.icon(
+              onPressed: () {
+                Navigator.pop(ctx);
+                Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => const QrScannerScreen(),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.qr_code_scanner_rounded, size: 20),
+              label: const Text(
+                'Scan Playlist QR Code',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppTheme.purplePrimary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(vertical: 13),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
             const Text(
-              'Paste the shared Musix playlist link or message from your friend:',
+              'Or paste a shared Musix link:',
               style: TextStyle(
                 color: AppTheme.textSecondary,
                 fontSize: 12.5,
               ),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             TextField(
               controller: controller,
-              maxLines: 3,
-              autofocus: true,
+              maxLines: 2,
               style: const TextStyle(color: AppTheme.textPrimary, fontSize: 13),
               decoration: InputDecoration(
                 hintText: 'musix://playlist?d=...',
@@ -419,13 +430,13 @@ Future<void> showImportPlaylistDialog(BuildContext context) async {
               }
             },
             style: ElevatedButton.styleFrom(
-              backgroundColor: AppTheme.purplePrimary,
-              foregroundColor: Colors.white,
+              backgroundColor: AppTheme.bgElevated,
+              foregroundColor: AppTheme.purpleGlow,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
               ),
             ),
-            child: const Text('Save & Open'),
+            child: const Text('Save Link'),
           ),
         ],
       );

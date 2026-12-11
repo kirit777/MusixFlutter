@@ -255,6 +255,31 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
                     result.success(true)
                 }
 
+                "shareImage" -> {
+                    val tempPath = call.argument<String>("tempPath") ?: ""
+                    val subject = call.argument<String>("subject") ?: "Musix Playlist QR"
+                    val text = call.argument<String>("text") ?: ""
+                    val srcFile = File(tempPath)
+                    if (srcFile.exists()) {
+                        val contentUri = saveQrPngToMediaStore(srcFile)
+                        srcFile.delete()
+                        if (contentUri != null) {
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "image/png"
+                                putExtra(Intent.EXTRA_STREAM, contentUri)
+                                putExtra(Intent.EXTRA_SUBJECT, subject)
+                                putExtra(Intent.EXTRA_TEXT, text)
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                            }
+                            val chooser = Intent.createChooser(sendIntent, "Share Playlist QR").apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            startActivity(chooser)
+                        }
+                    }
+                    result.success(true)
+                }
+
                 "getInitialDeepLink" -> {
                     val link = pendingDeepLink
                     pendingDeepLink = null
@@ -458,6 +483,39 @@ class MainActivity : AudioServiceActivity(), SensorEventListener {
         return uri.toString()
     }
 
+private fun saveQrPngToMediaStore(tempFile: File): Uri? {
+        val fileName = "Musix_QR_${System.currentTimeMillis() % 100000}.png"
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, fileName)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/png")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                put(
+                    MediaStore.MediaColumns.RELATIVE_PATH,
+                    "${Environment.DIRECTORY_PICTURES}/Musix"
+                )
+                put(MediaStore.MediaColumns.IS_PENDING, 1)
+            }
+        }
+        val uri = contentResolver.insert(
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            values
+        ) ?: return null
+
+        contentResolver.openOutputStream(uri)?.use { out ->
+            tempFile.inputStream().use { input ->
+                input.copyTo(out)
+            }
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val update = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            contentResolver.update(uri, update, null, null)
+        }
+        return uri
+    }
+    
     private fun attachVisualizerToSession(sessionId: Int): Boolean {
         if (sessionId <= 0) return false
         val hasPerm = ContextCompat.checkSelfPermission(

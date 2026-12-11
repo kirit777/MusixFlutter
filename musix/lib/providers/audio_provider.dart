@@ -1645,6 +1645,28 @@ class AudioProvider extends ChangeNotifier {
     notifyListeners();
   }
 
+Future<void> sharePlaylistQrImage(
+    Uint8List pngBytes,
+    String playlistName,
+  ) async {
+    if (!Platform.isAndroid) return;
+    try {
+      final tempDir = await getTemporaryDirectory();
+      final file = File(
+        '${tempDir.path}/musix_qr_${DateTime.now().millisecondsSinceEpoch}.png',
+      );
+      await file.writeAsBytes(pngBytes, flush: true);
+
+      await _homeWidgetChannel.invokeMethod('shareImage', {
+        'tempPath': file.path,
+        'subject': '$playlistName • Musix Playlist QR',
+        'text': 'Scan this QR code in Musix to add & play "$playlistName"!',
+      });
+    } catch (e) {
+      debugPrint('Error sharing QR image: $e');
+    }
+  }
+  
   Future<void> togglePlayPause() async {
     if (_player.playing) {
       await _player.pause();

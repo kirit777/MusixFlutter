@@ -5,6 +5,7 @@ import '../models/song_item.dart';
 import '../providers/audio_provider.dart';
 import '../theme/app_theme.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/playlist_qr_sheet.dart';
 import '../widgets/song_tile.dart';
 
 class PlaylistDetailScreen extends StatelessWidget {
@@ -45,23 +46,12 @@ class PlaylistDetailScreen extends StatelessWidget {
         actions: [
           if (userPlaylist != null)
             IconButton(
-              tooltip: 'Share Playlist',
-              icon: const Icon(Icons.share_rounded, color: AppTheme.purpleGlow),
-              onPressed: () {
-                final onlineCount = songs.where((s) => s.isOnline).length;
-                if (onlineCount == 0) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text(
-                        'Add Streaming songs to this playlist to share playable tracks with friends.',
-                      ),
-                      backgroundColor: AppTheme.bgElevated,
-                    ),
-                  );
-                  return;
-                }
-                provider.sharePlaylist(userPlaylist!);
-              },
+              tooltip: 'Share QR / Link',
+              icon: const Icon(
+                Icons.qr_code_2_rounded,
+                color: AppTheme.purpleGlow,
+              ),
+              onPressed: () => showPlaylistQrShareSheet(context, userPlaylist!),
             ),
         ],
       ),
